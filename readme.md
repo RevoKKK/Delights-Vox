@@ -4,6 +4,20 @@
 
 ---
 
+## GitHub Repository Metadata
+
+### Description
+```text
+Local-first Burmese & English AI voice cloning desktop studio powered by VoxCPM2 (Local NVIDIA GPU + Online Hugging Face), Gemini AI script rewriting & auto voice-tagging, and a per-segment audio studio.
+```
+
+### Topics / Tags
+```text
+voice-cloning, voxcpm2, burmese-tts, myanmar-ai, text-to-speech, nextjs, desktop-app, gemini-api, huggingface, local-first, audio-studio, typescript
+```
+
+---
+
 ## Features
 
 - **Dual Engine Architecture (Local GPU + Online HF):** Run VoxCPM2 privately on your local NVIDIA GPU or connect to an Online Hugging Face Space. Switching views never drops your active engine until you explicitly start or connect.
@@ -34,14 +48,92 @@
 
 ### 1. Clone the Repository
 ```bash
-git clone [https://github.com/RevoKKK/Delights-Voice-Clone.git](https://github.com/RevoKKK/Delights-Voice-Clone.git)
+git clone https://github.com/RevoKKK/Delights-Voice-Clone.git
 cd Delights-Voice-Clone
-2. Run Smart Local Setup (Recommended)Double-click scripts\Setup-Delights-Voice.bat (or run from terminal):DOSscripts\Setup-Delights-Voice.bat
-This automatically checks Node.js, Python 3.10–3.12, NVIDIA CUDA, creates local-server/.voxcpm-venv, installs PyTorch & VoxCPM2 dependencies, installs npm packages, and builds the production app.Manual Setup (Online HF Only / No Local GPU):Bashnpm install
-npm run lint
-npm run build
-3. Install Desktop & Start Menu ShortcutDouble-click scripts\Install-App-Shortcut.bat (or run):Bashpowershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-app-shortcut.ps1
-This generates the Studio Teal app icon inside public/assets/icons/ and creates Delights Voice Clone shortcuts on your Desktop and Start Menu.4. Configure API Keys (Optional)You do not need to edit .env.local manually:Gemini API Key: Open the Script tab (gear icon) or Voice Over → Auto Add (key icon) and paste your key. It is saved locally in .env.local (gitignored).Hugging Face Space URL & Token: Configure directly inside Voice Over → Voice Settings → Online (HF).Step-by-Step Usage Guide1. Launch the AppDouble-click the Delights Voice Clone Desktop shortcut or Delights-Voice-Clone.vbs at the project root.The app starts lightweight in standby mode (Local GPU stays off to save VRAM until you click Start).2. Connect Your Voice EngineIn Voice Over → Voice Settings → Delights Voice Engine:Local GPU: Click Start to launch the local Python VoxCPM2 server and load model weights into your GPU. Click Stop anytime to free VRAM.Online (HF): Select Online (HF), enter your Hugging Face VoxCPM2 Space URL (and optional HF Token), and click Connect Online Engine.3. Prepare Your Script (Optional Rewrite)Open the Script tab (Ctrl+2).Paste your raw Burmese or English script, pick a Gemini model (click Refresh models to fetch the latest from your API key), and click Rewrite Narration.Click Open Voice Over — your rewritten script automatically syncs into the Voice Over editor.4. Add Voice Tags & Approve Burmese PronunciationIn Voice Over (Ctrl+1), insert [emotion], [delivery], [vocalization], or [pause] tags manually from the toolbar, or click Auto Add to let Gemini insert tags without changing your original words.For Burmese scripts, review the Burmese Pronunciation Preview panel (customize terms via Burmese Pronunciation Lexicon) and click Approve when ready.5. Choose Voice & Generate AudioUpload a clean 6–15s reference audio file (click Test to preview) or select a Saved voice profile.Adjust Base Emotion, Style Intensity, and optional Advanced tuning (clone strength, quality steps, denoise).Click Generate Local Audio / Generate Online Audio (or press Ctrl+Enter).Listen in Audio Preview (supports 0.8x / 1.0x / 1.2x live speed switching), then Download or Open the final WAV.6. Refine Individual Segments in HistoryOpen the History tab (Ctrl+3) and click Chunks on any completed job to open Segment Studio.Adjust Speed per segment and click Apply Speed for instant pitch-preserving adjustment, or edit text/emotion/cues and click Regenerate.Compare up to 5 saved takes per segment and click Use Take to re-merge the master WAV automatically.7. Manage Files & Close CleanlyOpen the Folders tab (Ctrl+4) to jump directly to data/outputs, data/scripts, data/profiles, or run PCM WAV Migration.Closing the app window automatically stops Next.js and the local Python GPU engine to free VRAM. You can also run Stop-Delights-Voice.vbs anytime for an immediate shutdown.Keyboard ShortcutsShortcutActionCtrl + 1Switch to Voice OverCtrl + 2Switch to ScriptCtrl + 3Switch to HistoryCtrl + 4Switch to FoldersCtrl + BCollapse / Expand SidebarCtrl + EnterStart Voice Generation (when ready)Project StructurePlaintextDelights-Voice-Clone/
+```
+
+### 2. Run Smart Local Setup (Recommended)
+Double-click **`scripts\Setup-Delights-Voice.bat`** (or run from terminal):
+```bat
+scripts\Setup-Delights-Voice.bat
+```
+This automatically checks Node.js, Python 3.10–3.12, NVIDIA CUDA, creates `local-server/.voxcpm-venv`, installs PyTorch & VoxCPM2 dependencies, installs npm packages, and builds the production app.
+
+> **Manual Setup (Online HF Only / No Local GPU):**
+> ```bash
+> npm install
+> npm run lint
+> npm run build
+> ```
+
+### 3. Install Desktop & Start Menu Shortcut
+Double-click **`scripts\Install-App-Shortcut.bat`** (or run):
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-app-shortcut.ps1
+```
+This generates the Studio Teal app icon inside `public/assets/icons/` and creates **Delights Voice Clone** shortcuts on your Desktop and Start Menu.
+
+### 4. Configure API Keys (Optional)
+You do **not** need to edit `.env.local` manually:
+- **Gemini API Key:** Open the **Script** tab (gear icon) or **Voice Over → Auto Add** (key icon) and paste your key. It is saved locally in `.env.local` (gitignored).
+- **Hugging Face Space URL & Token:** Configure directly inside **Voice Over → Voice Settings → Online (HF)**.
+
+---
+
+## Step-by-Step Usage Guide
+
+### 1. Launch the App
+- Double-click the **Delights Voice Clone** Desktop shortcut or **`Delights-Voice-Clone.vbs`** at the project root.
+- The app starts lightweight in standby mode (Local GPU stays off to save VRAM until you click **Start**).
+
+### 2. Connect Your Voice Engine
+In **Voice Over → Voice Settings → Delights Voice Engine**:
+- **Local GPU:** Click **Start** to launch the local Python VoxCPM2 server and load model weights into your GPU. Click **Stop** anytime to free VRAM.
+- **Online (HF):** Select **Online (HF)**, enter your Hugging Face VoxCPM2 Space URL (and optional HF Token), and click **Connect Online Engine**.
+
+### 3. Prepare Your Script (Optional Rewrite)
+1. Open the **Script** tab (`Ctrl+2`).
+2. Paste your raw Burmese or English script, pick a Gemini model (click **Refresh models** to fetch the latest from your API key), and click **Rewrite Narration**.
+3. Click **Open Voice Over** — your rewritten script automatically syncs into the Voice Over editor.
+
+### 4. Add Voice Tags & Approve Burmese Pronunciation
+1. In **Voice Over** (`Ctrl+1`), insert `[emotion]`, `[delivery]`, `[vocalization]`, or `[pause]` tags manually from the toolbar, or click **Auto Add** to let Gemini insert tags without changing your original words.
+2. For Burmese scripts, review the **Burmese Pronunciation Preview** panel (customize terms via **Burmese Pronunciation Lexicon**) and click **Approve** when ready.
+
+### 5. Choose Voice & Generate Audio
+1. Upload a clean 6–15s reference audio file (click **Test** to preview) or select a **Saved voice profile**.
+2. Adjust **Base Emotion**, **Style Intensity**, and optional **Advanced tuning** (clone strength, quality steps, denoise).
+3. Click **Generate Local Audio / Generate Online Audio** (or press `Ctrl+Enter`).
+4. Listen in **Audio Preview** (supports `0.8x` / `1.0x` / `1.2x` live speed switching), then **Download** or **Open** the final WAV.
+
+### 6. Refine Individual Segments in History
+1. Open the **History** tab (`Ctrl+3`) and click **Chunks** on any completed job to open **Segment Studio**.
+2. Adjust **Speed** per segment and click **Apply Speed** for instant pitch-preserving adjustment, or edit text/emotion/cues and click **Regenerate**.
+3. Compare up to **5 saved takes** per segment and click **Use Take** to re-merge the master WAV automatically.
+
+### 7. Manage Files & Close Cleanly
+- Open the **Folders** tab (`Ctrl+4`) to jump directly to `data/outputs`, `data/scripts`, `data/profiles`, or run **PCM WAV Migration**.
+- Closing the app window automatically stops Next.js and the local Python GPU engine to free VRAM. You can also run **`Stop-Delights-Voice.vbs`** anytime for an immediate shutdown.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl + 1` | Switch to **Voice Over** |
+| `Ctrl + 2` | Switch to **Script** |
+| `Ctrl + 3` | Switch to **History** |
+| `Ctrl + 4` | Switch to **Folders** |
+| `Ctrl + B` | Collapse / Expand Sidebar |
+| `Ctrl + Enter` | Start Voice Generation (when ready) |
+
+---
+
+## Project Structure
+
+```text
+Delights-Voice-Clone/
 ├── Delights-Voice-Clone.vbs       # Primary desktop app launcher
 ├── Stop-Delights-Voice.vbs        # Quick stop (servers + GPU VRAM)
 ├── scripts/                       # Setup, production build, shortcut installer & PS1 launchers
@@ -57,6 +149,24 @@ This generates the Studio Teal app icon inside public/assets/icons/ and creates 
     │   ├── history/               # HistoryPanel, ChunkEditorModal
     │   └── ui/                    # BrandLogo, StatusDot
     └── lib/                       # Providers, audio processing, Burmese normalizer & storage
-Updating & RebuildingAfter pulling updates or editing code, run:DOSscripts\Build-Delights-Prod.bat
-or from Git Bash:Bashrm -rf .next && npm run lint && npm run build
-Privacy & SecurityAll personal voice profiles, scripts, generated WAV files (data/), and API keys (.env.local) stay strictly on your local machine and are excluded via .gitignore.The Next.js server binds strictly to 127.0.0.1:3000, mutating /api/* routes enforce localhost-only Origin/Host checks (src/proxy.ts), private/internal IP ranges are blocked for Online endpoints, and HF_TOKEN is only forwarded to official Hugging Face hosts.
+```
+
+---
+
+## Updating & Rebuilding
+
+After pulling updates or editing code, run:
+```bat
+scripts\Build-Delights-Prod.bat
+```
+or from Git Bash:
+```bash
+rm -rf .next && npm run lint && npm run build
+```
+
+---
+
+## Privacy & Security
+
+- All personal voice profiles, scripts, generated WAV files (`data/`), and API keys (`.env.local`) stay strictly on your local machine and are excluded via `.gitignore`.
+- The Next.js server binds strictly to `127.0.0.1:3000`, mutating `/api/*` routes enforce localhost-only Origin/Host checks (`src/proxy.ts`), private/internal IP ranges are blocked for Online endpoints, and `HF_TOKEN` is only forwarded to official Hugging Face hosts.
