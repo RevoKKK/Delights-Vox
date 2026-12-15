@@ -4,16 +4,6 @@
 
 ---
 
-## GitHub Repository Metadata
-
-### Description
-Local-first Burmese & English AI voice cloning desktop studio powered by VoxCPM2 (Local NVIDIA GPU + Online Hugging Face), Gemini AI script rewriting & auto voice-tagging, and a per-segment audio studio.
-
-### Topics / Tags
-voice-cloning, voxcpm2, burmese-tts, myanmar-ai, text-to-speech, nextjs, desktop-app, gemini-api, huggingface, local-first, audio-studio, typescript
-
----
-
 ## Features
 
 - **Dual Engine Architecture (Local GPU + Online HF):** Run VoxCPM2 privately on your local NVIDIA GPU or connect to an Online Hugging Face Space. Switching views never drops your active engine until you explicitly start or connect.
@@ -40,7 +30,7 @@ voice-cloning, voxcpm2, burmese-tts, myanmar-ai, text-to-speech, nextjs, desktop
 
 ---
 
-## Step-by-Step Setup
+## Setup Guide
 
 ### 1. Clone the Repository
 ```bash
@@ -76,7 +66,7 @@ You do **not** need to edit `.env.local` manually:
 
 ---
 
-## Step-by-Step Usage Guide
+## Usage Guide
 
 ### 1. Launch the App
 - Double-click the **Delights Voice Clone** Desktop shortcut or **`Delights-Voice-Clone.vbs`** at the project root.
