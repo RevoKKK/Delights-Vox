@@ -259,6 +259,41 @@ html.dark input[type="range"]::-moz-range-thumb {
     background-color: rgba(26, 34, 50, 0.9);
     border-color: rgba(255, 255, 255, 0.08) !important;
   }
+
+.studio-sidebar-bg {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 253, 0.96) 100%);
+    border-right: 1px solid rgba(15, 23, 42, 0.07);
+    box-shadow: 1px 0 0 rgba(15, 23, 42, 0.03), 10px 0 28px -14px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(12px);
+  }
+
+  html.dark .studio-sidebar-bg {
+    background: linear-gradient(180deg, #0d121d 0%, #090d16 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 1px 0 0 rgba(255, 255, 255, 0.025), 14px 0 36px -10px rgba(0, 0, 0, 0.6);
+  }
+
+  .studio-topbar-bg {
+    background-color: rgba(255, 255, 255, 0.9);
+    border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+    box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(12px);
+  }
+
+  html.dark .studio-topbar-bg {
+    background-color: rgba(13, 18, 29, 0.94);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.55);
+  }
+
+  .studio-sidebar-divider {
+    border-color: rgba(15, 23, 42, 0.07);
+  }
+
+  html.dark .studio-sidebar-divider {
+    border-color: rgba(255, 255, 255, 0.06);
+  }
+
 }
 
 /* Studio Teal Accent Harmonization */

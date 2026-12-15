@@ -145,7 +145,7 @@ export function AppHeader() {
   return (
     <>
       {/* Mobile / Compact Top Bar */}
-      <header className="studio-sidebar-bg sticky top-0 z-40 flex items-center justify-between gap-3 border-b px-4 py-3 lg:hidden">
+      <header className="studio-topbar-bg sticky top-0 z-40 flex items-center justify-between gap-3 px-4 py-3 lg:hidden">
         <button
           type="button"
           onClick={() => router.push("/")}
@@ -195,25 +195,25 @@ export function AppHeader() {
         </div>
       </header>
 
-      {/* Desktop Persistent Left Sidebar */}
+      {/* Desktop Persistent Left Sidebar — Option 1: Tonal Surface + Hairline + Ambient Shadow */}
       <aside
-        className={`studio-sidebar-bg sticky top-0 z-30 hidden h-screen shrink-0 flex-col border-r transition-[width] duration-200 lg:flex ${
+        className={`group/sidebar studio-sidebar-bg sticky top-0 z-30 hidden h-screen shrink-0 flex-col transition-[width] duration-200 lg:flex ${
           collapsed ? "w-[74px]" : "w-[238px]"
         }`}
       >
-        {/* Edge Collapse / Expand Toggle */}
+        {/* Subtle Edge Collapse / Expand Toggle */}
         <button
           type="button"
           onClick={toggleCollapsed}
           title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted shadow-md transition hover:border-studio-accent hover:text-studio-accent"
+          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted opacity-55 shadow-md transition duration-150 hover:border-studio-accent hover:text-studio-accent hover:opacity-100 group-hover/sidebar:opacity-100"
         >
           {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
         </button>
 
         {/* Brand Block */}
-        <div className="flex h-[76px] items-center border-b border-studio-border/60 px-4">
+        <div className="studio-sidebar-divider flex h-[76px] items-center border-b px-4">
           <button
             type="button"
             onClick={() => router.push("/")}
@@ -229,7 +229,7 @@ export function AppHeader() {
           </button>
         </div>
 
-        {/* Navigation Buttons (Zero localhost hover URL) */}
+        {/* Navigation Buttons */}
         <nav aria-label="Main navigation" className="grid gap-1.5 px-3 py-4">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -245,7 +245,7 @@ export function AppHeader() {
                 } ${
                   isActive
                     ? "bg-studio-accent text-white shadow-sm shadow-studio-accent/25"
-                    : "text-studio-muted hover:bg-studio-panelSoft hover:text-studio-text"
+                    : "text-studio-muted hover:bg-studio-panelSoft/70 hover:text-studio-text"
                 }`}
               >
                 <Icon size={18} className="shrink-0" />
@@ -256,7 +256,7 @@ export function AppHeader() {
         </nav>
 
         {/* Persistent Bottom Engine Status, Theme Toggle & Version Footer */}
-        <div className="mt-auto grid gap-2.5 border-t border-studio-border/60 p-3">
+        <div className="studio-sidebar-divider mt-auto grid gap-2.5 border-t p-3">
           {/* Persistent Engine Status Pill */}
           <div
             title={`${engineStatus.label} — ${engineStatus.detail}`}

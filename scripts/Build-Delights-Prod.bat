@@ -1,6 +1,6 @@
 @echo off
 title Build Delights Voice Clone (Production)
-cd /d "%~dp0"
+cd /d "%~dp0.."
 echo Building Delights Voice Clone for fast local production mode...
 call npm run lint
 if errorlevel 1 (
