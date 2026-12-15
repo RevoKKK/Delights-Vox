@@ -7,14 +7,10 @@
 ## GitHub Repository Metadata
 
 ### Description
-```text
 Local-first Burmese & English AI voice cloning desktop studio powered by VoxCPM2 (Local NVIDIA GPU + Online Hugging Face), Gemini AI script rewriting & auto voice-tagging, and a per-segment audio studio.
-```
 
 ### Topics / Tags
-```text
 voice-cloning, voxcpm2, burmese-tts, myanmar-ai, text-to-speech, nextjs, desktop-app, gemini-api, huggingface, local-first, audio-studio, typescript
-```
 
 ---
 
