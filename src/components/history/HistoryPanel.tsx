@@ -323,6 +323,9 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
       chunkAudioRef.current = null;
     }
     setPlayingKey(null);
+    useEffect(() => {
+      return () => stopChunkPlayback();
+    }, []);
   }
 
   function closeChunksModal() {

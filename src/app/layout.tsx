@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { EngineStatusProvider } from "@/components/layout/EngineStatusProvider";
+import { StudioAppFrame } from "@/components/layout/StudioPageShell";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -25,7 +27,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <EngineStatusProvider>
+          <StudioAppFrame>{children}</StudioAppFrame>
+        </EngineStatusProvider>
+      </body>
     </html>
   );
 }

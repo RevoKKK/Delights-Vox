@@ -19,8 +19,16 @@ import {
   Wand2,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { StatusDot, type StatusTone } from "@/components/StatusDot";
+import { useEffect, useRef, useState } from "react";
+import {
+  DEFAULT_HF_SPACE_URL,
+  DEFAULT_LOCAL_URL,
+  isLocalEndpointUrl,
+  useEngineStatus,
+  type ProviderHealth,
+  type ProviderHealthStatus
+} from "@/components/layout/EngineStatusProvider";
+import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 import { EMOTION_PRESETS } from "@/lib/emotion-tags";
 import { assessReferenceAudio } from "@/lib/reference-audio-quality";
 import type {
@@ -34,34 +42,7 @@ import type {
   VoiceProvider
 } from "@/lib/types";
 
-export type ProviderHealthStatus = "connected" | "timeout" | "rate_limited" | "unavailable" | "invalid_response";
-
-export interface ProviderHealth {
-  ok: boolean;
-  status: ProviderHealthStatus;
-  backend?: "local" | "huggingface-space";
-  message: string;
-  baseUrl?: string;
-  latencyMs?: number;
-  checkedAt?: string;
-}
-
-interface EndpointSettingsResponse {
-  baseUrl?: string;
-  mode?: "local" | "online";
-  localUrl?: string;
-  onlineUrl?: string;
-  hfTokenConfigured?: boolean;
-  maskedHfToken?: string;
-  error?: string;
-}
-
-function isLocalUrl(url?: string) {
-  return Boolean(url && /localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]/.test(url));
-}
-
-const DEFAULT_LOCAL_URL = "http://localhost:7860";
-const DEFAULT_HF_SPACE_URL = "https://openbmb-voxcpm-demo.hf.space";
+export type { ProviderHealth, ProviderHealthStatus };
 
 interface VoiceSettingsProps {
   provider: VoiceProvider;
@@ -83,8 +64,6 @@ interface VoiceSettingsProps {
   profiles: VoiceProfileSummary[];
   selectedProfileId?: string;
   referenceAudioError?: string;
-  providerHealth?: ProviderHealth;
-  providerHealthLoading?: boolean;
   onSpeedChange: (value: number) => void;
   onEmotionChange: (value: VoiceEmotion) => void;
   onStyleIntensityChange: (value: StyleIntensity) => void;
@@ -99,7 +78,6 @@ interface VoiceSettingsProps {
   onProfileSave: (name: string, consent: boolean) => void;
   onProfileDelete: () => void;
   onLexiconSaved: () => void;
-  onRefreshProviderHealth?: () => void;
 }
 
 const healthLabel: Record<ProviderHealthStatus, string> = {
@@ -154,8 +132,6 @@ export function VoiceSettings({
   profiles,
   selectedProfileId,
   referenceAudioError,
-  providerHealth,
-  providerHealthLoading = false,
   onSpeedChange,
   onEmotionChange,
   onStyleIntensityChange,
@@ -170,12 +146,29 @@ export function VoiceSettings({
   onProfileSelect,
   onProfileSave,
   onProfileDelete,
-  onLexiconSaved,
-  onRefreshProviderHealth
+  onLexiconSaved
 }: VoiceSettingsProps) {
+  const {
+    providerHealth,
+    providerHealthLoading,
+    localStatus,
+    endpointSettings,
+    endpointLoaded,
+    startingLocal,
+    stoppingLocal,
+    endpointSaving,
+    refreshEngine,
+    refreshLocalStatus,
+    startLocalEngine,
+    useLocalEngine,
+    stopLocalEngine,
+    connectOnlineEngine,
+    clearSavedHfToken
+  } = useEngineStatus();
+
   const referenceAssessment = assessReferenceAudio(referenceAudio);
   const isCloneProvider = provider === "voxcpm2";
-  const canDesign = isCloneProvider && isLocalUrl(providerHealth?.baseUrl);
+  const canDesign = isCloneProvider && isLocalEndpointUrl(providerHealth?.baseUrl);
 
   useEffect(() => {
     if (!canDesign && voiceMode === "design") onVoiceModeChange("clone");
@@ -190,17 +183,23 @@ export function VoiceSettings({
   const [lexiconStatus, setLexiconStatus] = useState("");
   const [lexiconError, setLexiconError] = useState("");
 
-  // Local vs Online (Hugging Face Space) engine settings
-  const [engineMode, setEngineMode] = useState<"local" | "online">("local");
-  const [endpoint, setEndpoint] = useState(DEFAULT_LOCAL_URL);
-  const [onlineUrlInput, setOnlineUrlInput] = useState(DEFAULT_HF_SPACE_URL);
+  // Separate UI tab selection from the active connected backend so viewing Local GPU never disconnects Online HF
+  const [selectedTab, setSelectedTab] = useState<"local" | "online">(endpointSettings.mode);
+  const tabSyncedRef = useRef(false);
+  const [onlineUrlInput, setOnlineUrlInput] = useState(endpointSettings.onlineUrl || DEFAULT_HF_SPACE_URL);
   const [hfTokenInput, setHfTokenInput] = useState("");
-  const [hfTokenConfigured, setHfTokenConfigured] = useState(false);
-  const [maskedHfToken, setMaskedHfToken] = useState("");
-  const [endpointSaving, setEndpointSaving] = useState(false);
-  const [stoppingLocal, setStoppingLocal] = useState(false);
   const [endpointNote, setEndpointNote] = useState("");
-  const [localStatus, setLocalStatus] = useState({ configured: false, running: false, reachable: false });
+
+  useEffect(() => {
+    if (!endpointLoaded) return;
+    setOnlineUrlInput((prev) =>
+      prev === DEFAULT_HF_SPACE_URL && endpointSettings.onlineUrl ? endpointSettings.onlineUrl : prev
+    );
+    if (!tabSyncedRef.current) {
+      setSelectedTab(endpointSettings.mode);
+      tabSyncedRef.current = true;
+    }
+  }, [endpointLoaded, endpointSettings.mode, endpointSettings.onlineUrl]);
 
   // Reference Audio Quick-Play
   const refAudioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -290,178 +289,34 @@ export function VoiceSettings({
     }
   }
 
-  const refreshLocalStatus = useCallback(async () => {
-    try {
-      const response = await fetch("/api/voxcpm-local", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = await response.json();
-      setLocalStatus(data);
-    } catch {
-      // Ignore transient poll errors
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetch("/api/settings/voxcpm2-endpoint", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((data: EndpointSettingsResponse) => {
-        const currentUrl = data.baseUrl || DEFAULT_LOCAL_URL;
-        setEndpoint(currentUrl);
-        setEngineMode(data.mode || (isLocalUrl(currentUrl) ? "local" : "online"));
-        if (data.onlineUrl) {
-          setOnlineUrlInput(data.onlineUrl);
-        } else if (!isLocalUrl(currentUrl)) {
-          setOnlineUrlInput(currentUrl);
-        }
-        setHfTokenConfigured(Boolean(data.hfTokenConfigured));
-        setMaskedHfToken(data.maskedHfToken || "");
-      })
-      .catch(() => undefined);
-    void refreshLocalStatus();
-  }, [refreshLocalStatus]);
-
-  // Keep localStatus synchronized with top banner Start/Retry actions and health changes
-  useEffect(() => {
-    const onEngineChanged = () => void refreshLocalStatus();
-    window.addEventListener("delights-engine-changed", onEngineChanged);
-    return () => window.removeEventListener("delights-engine-changed", onEngineChanged);
-  }, [refreshLocalStatus]);
-
-  useEffect(() => {
-    if (providerHealth?.backend === "local" && providerHealth.ok) {
-      setLocalStatus((prev) => ({ ...prev, running: true, reachable: true }));
-    }
-  }, [providerHealth?.backend, providerHealth?.ok]);
-
-  // Gently poll local status while warming up so Start -> running flips smoothly
-  useEffect(() => {
-    if (!localStatus.running || localStatus.reachable) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refreshLocalStatus();
-      }
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [localStatus.running, localStatus.reachable, refreshLocalStatus]);
-
-  async function saveEndpointConfig(payload: {
-    baseUrl: string;
-    mode: "local" | "online";
-    onlineUrl?: string;
-    hfToken?: string;
-    clearHfToken?: boolean;
-  }) {
-    setEndpointSaving(true);
+  async function handleStartOrUseLocal() {
     setEndpointNote("");
-    try {
-      const response = await fetch("/api/settings/voxcpm2-endpoint", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = (await response.json()) as EndpointSettingsResponse;
-      if (!response.ok) {
-        setEndpointNote(data.error || "Could not save the endpoint.");
-        return false;
-      }
-      if (data.baseUrl) setEndpoint(data.baseUrl);
-      if (data.mode) setEngineMode(data.mode);
-      if (data.onlineUrl) setOnlineUrlInput(data.onlineUrl);
-      setHfTokenConfigured(Boolean(data.hfTokenConfigured));
-      setMaskedHfToken(data.maskedHfToken || "");
-      setHfTokenInput("");
-      setEndpointNote(
-        payload.mode === "online"
-          ? `Switched to Online Hugging Face Space. Checking ${data.baseUrl}...`
-          : `Switched to Local GPU engine (${data.baseUrl}).`
-      );
-      window.dispatchEvent(new CustomEvent("delights-engine-changed", { detail: { mode: payload.mode } }));
-      onRefreshProviderHealth?.();
-      void refreshLocalStatus();
-      return true;
-    } finally {
-      setEndpointSaving(false);
-    }
+    const result =
+      localStatus.reachable && endpointSettings.mode === "online"
+        ? await useLocalEngine()
+        : await startLocalEngine();
+    setEndpointNote(result.message);
   }
 
-  async function switchToLocalMode() {
-    setEngineMode("local");
-    if (!isLocalUrl(endpoint)) {
-      await saveEndpointConfig({ baseUrl: DEFAULT_LOCAL_URL, mode: "local" });
-    }
+  async function handleStopLocal() {
+    setEndpointNote("Stopping local engine and freeing GPU VRAM...");
+    const result = await stopLocalEngine();
+    setEndpointNote(result.message);
   }
 
-  async function connectOnlineSpace() {
-    const trimmedUrl = onlineUrlInput.trim();
-    if (!trimmedUrl) {
-      setEndpointNote(`Enter your Hugging Face Space URL (e.g. ${DEFAULT_HF_SPACE_URL}).`);
-      return;
-    }
-    await saveEndpointConfig({
-      baseUrl: trimmedUrl,
-      mode: "online",
-      onlineUrl: trimmedUrl,
+  async function handleConnectOnline() {
+    setEndpointNote("");
+    const result = await connectOnlineEngine({
+      baseUrl: onlineUrlInput,
       hfToken: hfTokenInput.trim() || undefined
     });
+    if (result.ok) setHfTokenInput("");
+    setEndpointNote(result.message);
   }
 
-  async function clearSavedHfToken() {
-    await saveEndpointConfig({
-      baseUrl: isLocalUrl(endpoint) ? DEFAULT_LOCAL_URL : endpoint,
-      mode: engineMode,
-      onlineUrl: onlineUrlInput.trim() || undefined,
-      clearHfToken: true
-    });
-  }
-
-  async function startLocal() {
-    if (endpointSaving || stoppingLocal) return;
-    setEndpointSaving(true);
-    setEndpointNote("Starting local Delights Voice engine silently in background...");
-    setLocalStatus((prev) => ({ ...prev, running: true }));
-    try {
-      const response = await fetch("/api/voxcpm-local", { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) {
-        setLocalStatus((prev) => ({ ...prev, running: false, reachable: false }));
-        setEndpointNote(data.error || "Could not start the local Delights Voice server.");
-        return;
-      }
-      if (!isLocalUrl(endpoint)) {
-        await saveEndpointConfig({ baseUrl: DEFAULT_LOCAL_URL, mode: "local" });
-      }
-      setEndpointNote(
-        data.alreadyRunning && !data.loading
-          ? "Local Delights Voice engine is connected."
-          : "Loading local VoxCPM2 model into GPU. First load can take a moment."
-      );
-      window.dispatchEvent(new CustomEvent("delights-engine-changed", { detail: { starting: true } }));
-      onRefreshProviderHealth?.();
-      void refreshLocalStatus();
-    } finally {
-      setEndpointSaving(false);
-    }
-  }
-
-  async function stopLocal() {
-    if (stoppingLocal) return;
-    setStoppingLocal(true);
-    // Instant optimistic UI update so Stop never feels laggy
-    setLocalStatus((prev) => ({ ...prev, running: false, reachable: false }));
-    setEndpointNote("Stopping local engine and freeing GPU VRAM...");
-    window.dispatchEvent(new CustomEvent("delights-engine-changed", { detail: { stopped: true } }));
-
-    try {
-      await fetch("/api/voxcpm-local", { method: "DELETE" });
-      setEndpointNote("Local Delights Voice server stopped and GPU VRAM released.");
-    } catch {
-      setEndpointNote("Could not confirm local server stop. Click Refresh to verify.");
-    } finally {
-      setStoppingLocal(false);
-      window.dispatchEvent(new CustomEvent("delights-engine-changed", { detail: { stopped: true } }));
-      onRefreshProviderHealth?.();
-      void refreshLocalStatus();
-    }
+  async function handleClearHfToken() {
+    const result = await clearSavedHfToken(onlineUrlInput);
+    setEndpointNote(result.message);
   }
 
   useEffect(() => {
@@ -523,10 +378,11 @@ export function VoiceSettings({
     onLexiconSaved();
   }
 
-  const activeIntensityHint =
-    intensityOptions.find((item) => item.id === styleIntensity)?.hint ?? "";
+  const activeIntensityHint = intensityOptions.find((item) => item.id === styleIntensity)?.hint ?? "";
+  const isLocalActive = endpointSettings.mode === "local";
+  const isOnlineActive = endpointSettings.mode === "online";
+  const isLocalHealth = isLocalEndpointUrl(providerHealth?.baseUrl);
 
-  const isLocalHealth = isLocalUrl(providerHealth?.baseUrl);
   const badgeText = providerHealthLoading
     ? "Checking..."
     : providerHealth
@@ -560,6 +416,13 @@ export function VoiceSettings({
           : healthClassName[providerHealth.status]
         : "border-studio-border bg-studio-panelSoft text-studio-muted";
 
+  const localStartDisabled =
+    startingLocal ||
+    stoppingLocal ||
+    endpointSaving ||
+    (isLocalActive && (localStatus.reachable || localStatus.running)) ||
+    (!isLocalActive && localStatus.running && !localStatus.reachable);
+
   return (
     <section className="studio-card-bg rounded-2xl border p-5">
       <div className="flex items-center gap-3">
@@ -585,50 +448,62 @@ export function VoiceSettings({
                     <StatusDot tone={badgeTone.tone} pulse={badgeTone.pulse} />
                     {badgeText}
                   </span>
-                  {onRefreshProviderHealth && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onRefreshProviderHealth();
-                        void refreshLocalStatus();
-                      }}
-                      disabled={providerHealthLoading}
-                      className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text disabled:opacity-50"
-                      aria-label="Refresh Delights Voice backend health"
-                    >
-                      <RefreshCw size={14} className={providerHealthLoading ? "animate-spin" : ""} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void refreshEngine(true);
+                      void refreshLocalStatus();
+                    }}
+                    disabled={providerHealthLoading}
+                    className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text disabled:opacity-50"
+                    aria-label="Refresh Delights Voice backend health"
+                  >
+                    <RefreshCw size={14} className={providerHealthLoading ? "animate-spin" : ""} />
+                  </button>
                 </div>
               </div>
 
-              {/* Local GPU / Online Hugging Face Mode Switcher */}
+              {/* View Switcher — viewing Local GPU never disconnects an active Online HF connection */}
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-studio-border bg-studio-panelSoft/80 p-1">
                 <button
                   type="button"
-                  disabled={endpointSaving}
-                  onClick={() => void switchToLocalMode()}
+                  onClick={() => setSelectedTab("local")}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                    engineMode === "local"
+                    selectedTab === "local"
                       ? "bg-studio-accent text-white shadow-sm"
                       : "text-studio-muted hover:text-studio-text"
                   }`}
                 >
                   <Cpu size={13} />
-                  Local GPU
+                  <span>Local GPU</span>
+                  {isLocalActive && providerHealth?.ok && (
+                    <span
+                      aria-label="Active backend"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        selectedTab === "local" ? "bg-white" : "bg-emerald-400"
+                      }`}
+                    />
+                  )}
                 </button>
                 <button
                   type="button"
-                  disabled={endpointSaving}
-                  onClick={() => setEngineMode("online")}
+                  onClick={() => setSelectedTab("online")}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                    engineMode === "online"
+                    selectedTab === "online"
                       ? "bg-studio-accent text-white shadow-sm"
                       : "text-studio-muted hover:text-studio-text"
                   }`}
                 >
                   <Cloud size={13} />
-                  Online (HF)
+                  <span>Online (HF)</span>
+                  {isOnlineActive && providerHealth?.ok && (
+                    <span
+                      aria-label="Active backend"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        selectedTab === "online" ? "bg-white" : "bg-emerald-400"
+                      }`}
+                    />
+                  )}
                 </button>
               </div>
 
@@ -639,13 +514,17 @@ export function VoiceSettings({
                   : ""}
               </p>
 
-              {engineMode === "local" ? (
+              {selectedTab === "local" ? (
                 <>
+                  {isOnlineActive && (
+                    <p className="rounded-xl border border-studio-accent/30 bg-studio-accent/10 px-3 py-2 text-xs text-studio-accent">
+                      Online (HF) stays active until you click{" "}
+                      <strong>{localStatus.reachable ? "Use Local" : "Start"}</strong>.
+                    </p>
+                  )}
                   <div className="studio-control-bg flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs">
                     <span className="font-medium text-studio-text">Local GPU Server</span>
-                    <code className="selectable font-mono text-studio-muted">
-                      {isLocalUrl(endpoint) ? endpoint : DEFAULT_LOCAL_URL}
-                    </code>
+                    <code className="selectable font-mono text-studio-muted">{DEFAULT_LOCAL_URL}</code>
                   </div>
                   {localStatus.configured && (
                     <div className="flex flex-wrap items-center gap-2">
@@ -671,16 +550,20 @@ export function VoiceSettings({
                       </span>
                       <button
                         type="button"
-                        disabled={endpointSaving || stoppingLocal || localStatus.reachable || localStatus.running}
-                        onClick={() => void startLocal()}
+                        disabled={localStartDisabled}
+                        onClick={() => void handleStartOrUseLocal()}
                         className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-3 py-1 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:bg-studio-border disabled:text-studio-muted"
                       >
-                        Start
+                        {startingLocal
+                          ? "Starting..."
+                          : localStatus.reachable && isOnlineActive
+                            ? "Use Local"
+                            : "Start"}
                       </button>
                       <button
                         type="button"
                         disabled={stoppingLocal || (!localStatus.running && !localStatus.reachable)}
-                        onClick={() => void stopLocal()}
+                        onClick={() => void handleStopLocal()}
                         className="studio-soft-chip-bg rounded-lg border px-3 py-1 text-xs font-semibold text-studio-text transition hover:border-red-500/50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:text-red-300"
                       >
                         {stoppingLocal ? "Stopping..." : "Stop"}
@@ -690,6 +573,11 @@ export function VoiceSettings({
                 </>
               ) : (
                 <div className="studio-nested-card-bg grid gap-2.5 rounded-xl border p-3">
+                  {isLocalActive && providerHealth?.ok && (
+                    <p className="rounded-lg border border-studio-accent/30 bg-studio-accent/10 px-2.5 py-1.5 text-[11px] text-studio-accent">
+                      Local GPU stays active until you click <strong>Connect Online Engine</strong>.
+                    </p>
+                  )}
                   <label className="grid gap-1 text-xs font-medium text-studio-muted">
                     Hugging Face VoxCPM2 Space URL
                     <input
@@ -706,13 +594,13 @@ export function VoiceSettings({
                       <span className="inline-flex items-center gap-1">
                         <KeyRound size={12} /> HF Token (optional)
                       </span>
-                      {hfTokenConfigured && (
+                      {endpointSettings.hfTokenConfigured && (
                         <button
                           type="button"
-                          onClick={() => void clearSavedHfToken()}
+                          onClick={() => void handleClearHfToken()}
                           className="text-[11px] font-semibold text-red-600 hover:underline dark:text-red-300"
                         >
-                          Remove ({maskedHfToken})
+                          Remove ({endpointSettings.maskedHfToken})
                         </button>
                       )}
                     </span>
@@ -720,7 +608,11 @@ export function VoiceSettings({
                       type="password"
                       value={hfTokenInput}
                       onChange={(event) => setHfTokenInput(event.target.value)}
-                      placeholder={hfTokenConfigured ? "Saved locally (paste to replace)" : "hf_... (for private Spaces or higher quota)"}
+                      placeholder={
+                        endpointSettings.hfTokenConfigured
+                          ? "Saved locally (paste to replace)"
+                          : "hf_... (for private Spaces or higher quota)"
+                      }
                       className="studio-control-bg rounded-lg border px-2.5 py-2 text-xs text-studio-text outline-none focus:border-studio-accent"
                     />
                   </label>
@@ -728,7 +620,7 @@ export function VoiceSettings({
                   <button
                     type="button"
                     disabled={endpointSaving || !onlineUrlInput.trim()}
-                    onClick={() => void connectOnlineSpace()}
+                    onClick={() => void handleConnectOnline()}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-studio-accent px-3 py-2 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-45"
                   >
                     <Cloud size={13} />

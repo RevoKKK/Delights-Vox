@@ -10,16 +10,22 @@ import {
   FilePenLine,
   KeyRound,
   Loader2,
+  RefreshCw,
   Send,
   Settings,
   Sparkles,
   WandSparkles,
   X
 } from "lucide-react";
-import { StudioPageShell } from "@/components/StudioPageShell";
+import { StudioPageShell } from "@/components/layout/StudioPageShell";
 import { INLINE_TAG_REGEX, stripInlineEmotionTags } from "@/lib/emotion-tags";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
-import { GEMINI_REWRITE_MODELS, type GeminiRewriteModel } from "@/lib/script-rewrite";
+import {
+  DEFAULT_REWRITE_MODEL,
+  GEMINI_REWRITE_MODELS,
+  type GeminiModelOption,
+  type GeminiRewriteModel
+} from "@/lib/script-rewrite";
 
 type RewriteStatus = "idle" | "rewriting" | "completed" | "failed";
 type SyncStatus = "idle" | "syncing" | "synced" | "failed";
@@ -43,6 +49,23 @@ interface GeminiSettingsResponse {
   maskedKey: string;
 }
 
+interface GeminiModelsResponse {
+  source?: "live" | "curated";
+  models?: GeminiModelOption[];
+  warning?: string;
+}
+
+interface ScriptSessionState {
+  title?: string;
+  script?: string;
+  model?: string;
+  keepBurmese?: boolean;
+  autoEmotionTags?: boolean;
+  rewrittenScript?: string;
+}
+
+const SCRIPT_SESSION_KEY = "delights-script-session-v1";
+
 const statusLabels: Record<RewriteStatus, string> = {
   idle: "Idle",
   rewriting: "Rewriting",
@@ -54,7 +77,10 @@ export default function ScriptPage() {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [script, setScript] = useState("");
-  const [model, setModel] = useState<GeminiRewriteModel>("gemini-2.5-flash");
+  const [model, setModel] = useState<GeminiRewriteModel>(DEFAULT_REWRITE_MODEL);
+  const [availableModels, setAvailableModels] = useState<GeminiModelOption[]>([...GEMINI_REWRITE_MODELS]);
+  const [modelsSource, setModelsSource] = useState<"live" | "curated">("curated");
+  const [modelsLoading, setModelsLoading] = useState(false);
   const [keepBurmese, setKeepBurmese] = useState(true);
   const [autoEmotionTags, setAutoEmotionTags] = useState(true);
   const [status, setStatus] = useState<RewriteStatus>("idle");
@@ -68,6 +94,64 @@ export default function ScriptPage() {
   const [error, setError] = useState("");
   const [rewrittenScript, setRewrittenScript] = useState("");
   const [copied, setCopied] = useState(false);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
+
+  // Restore Script tab state when navigating back from another tab (resets on app close/reopen)
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(SCRIPT_SESSION_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as ScriptSessionState;
+        if (typeof saved.title === "string") setTitle(saved.title);
+        if (typeof saved.script === "string") setScript(saved.script);
+        if (typeof saved.model === "string" && saved.model.trim()) setModel(saved.model);
+        if (typeof saved.keepBurmese === "boolean") setKeepBurmese(saved.keepBurmese);
+        if (typeof saved.autoEmotionTags === "boolean") setAutoEmotionTags(saved.autoEmotionTags);
+        if (typeof saved.rewrittenScript === "string") setRewrittenScript(saved.rewrittenScript);
+      }
+    } catch {
+      // Ignore storage read errors
+    } finally {
+      setSessionHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionHydrated) return;
+    try {
+      const payload: ScriptSessionState = {
+        title,
+        script,
+        model,
+        keepBurmese,
+        autoEmotionTags,
+        rewrittenScript
+      };
+      sessionStorage.setItem(SCRIPT_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sessionHydrated, title, script, model, keepBurmese, autoEmotionTags, rewrittenScript]);
+
+  const loadGeminiModels = useCallback(async () => {
+    setModelsLoading(true);
+    try {
+      const response = await fetch("/api/settings/gemini/models", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as GeminiModelsResponse;
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        setAvailableModels(data.models);
+        setModelsSource(data.source === "live" ? "live" : "curated");
+        setModel((current) =>
+          data.models!.some((item) => item.id === current) ? current : data.models![0].id
+        );
+      }
+    } catch {
+      // Keep current model list
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
 
   const loadGeminiSettings = useCallback(async () => {
     try {
@@ -84,7 +168,8 @@ export default function ScriptPage() {
 
   useEffect(() => {
     void loadGeminiSettings();
-  }, [loadGeminiSettings]);
+    void loadGeminiModels();
+  }, [loadGeminiSettings, loadGeminiModels]);
 
   const scriptError = useMemo(() => {
     const trimmed = script.trim();
@@ -212,6 +297,7 @@ export default function ScriptPage() {
       setGeminiConfigured(Boolean(data.configured));
       setMaskedGeminiKey(data.maskedKey || "");
       setKeySaveStatus("saved");
+      void loadGeminiModels();
       window.setTimeout(() => {
         setSettingsOpen(false);
         setKeySaveStatus("idle");
@@ -323,20 +409,33 @@ export default function ScriptPage() {
                 </span>
               </div>
 
-              <label className="grid gap-1.5 text-sm font-medium text-studio-muted">
-                Gemini model
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-sm font-medium text-studio-muted">
+                  <label htmlFor="rewrite-model">Gemini model</label>
+                  <button
+                    type="button"
+                    disabled={modelsLoading}
+                    onClick={() => void loadGeminiModels()}
+                    title="Fetch latest available Gemini models from your API key"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-studio-accent transition hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw size={11} className={modelsLoading ? "animate-spin" : ""} />
+                    {modelsLoading ? "Syncing..." : modelsSource === "live" ? "Live list" : "Refresh models"}
+                  </button>
+                </div>
                 <select
+                  id="rewrite-model"
                   value={model}
-                  onChange={(event) => setModel(event.target.value as GeminiRewriteModel)}
+                  onChange={(event) => setModel(event.target.value)}
                   className="studio-control-bg rounded-xl border px-3 py-2.5 text-sm text-studio-text outline-none focus:border-studio-accent"
                 >
-                  {GEMINI_REWRITE_MODELS.map((item) => (
+                  {availableModels.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.label}
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
 
               <label className="studio-control-bg flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm font-medium text-studio-muted">
                 <span>Keep Burmese language</span>

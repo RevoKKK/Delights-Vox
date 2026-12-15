@@ -2,13 +2,14 @@
 
 import { CheckCircle2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioPreview } from "@/components/AudioPreview";
-import { GenerateButton } from "@/components/GenerateButton";
-import { NormalizationApprovalPanel } from "@/components/NormalizationApprovalPanel";
-import { ScriptInput } from "@/components/ScriptInput";
-import { StatusPanel, type StudioStatus } from "@/components/StatusPanel";
-import { StudioPageShell } from "@/components/StudioPageShell";
-import { VoiceSettings, type ProviderHealth } from "@/components/VoiceSettings";
+import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
+import { StudioPageShell } from "@/components/layout/StudioPageShell";
+import { AudioPreview } from "@/components/voiceover/AudioPreview";
+import { GenerateButton } from "@/components/voiceover/GenerateButton";
+import { NormalizationApprovalPanel } from "@/components/voiceover/NormalizationApprovalPanel";
+import { ScriptInput } from "@/components/voiceover/ScriptInput";
+import { StatusPanel, type StudioStatus } from "@/components/voiceover/StatusPanel";
+import { VoiceSettings } from "@/components/voiceover/VoiceSettings";
 import { analyzeReferenceAudio } from "@/lib/browser-reference-audio";
 import { stripInlineEmotionTags } from "@/lib/emotion-tags";
 import { detectScriptLanguage } from "@/lib/language-utils";
@@ -80,7 +81,7 @@ function playCompletionChime() {
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    const notes = [523.25, 659.25, 783.99]; // Soft C5 -> E5 -> G5 studio chime
+    const notes = [523.25, 659.25, 783.99];
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -106,11 +107,12 @@ function playCompletionChime() {
 }
 
 export default function Home() {
+  const { providerHealth } = useEngineStatus();
+
   const [title, setTitle] = useState("");
   const [script, setScript] = useState("");
   const [provider] = useState<VoiceProvider>("voxcpm2");
   const [speed, setSpeed] = useState(1);
-  // Neutral + 1.0x speed activates pure reference cloning (no English style prefix) for steady Burmese pitch.
   const [emotion, setEmotion] = useState<VoiceEmotion>("neutral");
   const [styleIntensity, setStyleIntensity] = useState<StyleIntensity>("subtle");
   const [cloneMode, setCloneMode] = useState<CloneMode>("high_fidelity");
@@ -129,20 +131,20 @@ export default function Home() {
   const [referenceText, setReferenceText] = useState("");
   const [referenceQualityReport, setReferenceQualityReport] = useState<ReferenceQualityReport | undefined>();
   const [profiles, setProfiles] = useState<VoiceProfileSummary[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [normalization, setNormalization] = useState<BurmeseNormalizationResult | undefined>();
   const [normalizationLoading, setNormalizationLoading] = useState(false);
   const [normalizationApproved, setNormalizationApproved] = useState(false);
-  const [providerHealth, setProviderHealth] = useState<ProviderHealth | undefined>();
-  const [providerHealthLoading, setProviderHealthLoading] = useState(false);
-  const [healthPollEpoch, setHealthPollEpoch] = useState(0);
   const [draftReady, setDraftReady] = useState(false);
   const [sessionHydrated, setSessionHydrated] = useState(false);
   const [completionToast, setCompletionToast] = useState<string | null>(null);
+
   const loadedDraftRef = useRef(false);
   const mountedRef = useRef(true);
   const activePollJobRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const normAbortRef = useRef<AbortController | null>(null);
 
   const spokenScript = useMemo(() => stripInlineEmotionTags(script), [script]);
   const isBurmeseScript = useMemo(() => detectScriptLanguage(spokenScript).code === "my", [spokenScript]);
@@ -152,6 +154,7 @@ export default function Home() {
     return () => {
       mountedRef.current = false;
       activePollJobRef.current = null;
+      normAbortRef.current?.abort();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -368,45 +371,68 @@ export default function Home() {
   }, []);
 
   const loadProfiles = useCallback(async () => {
-    const response = await fetch("/api/voice-profiles", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = (await response.json()) as { profiles: VoiceProfileSummary[] };
-    setProfiles(data.profiles);
+    try {
+      const response = await fetch("/api/voice-profiles", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as { profiles: VoiceProfileSummary[] };
+      setProfiles(data.profiles);
+      setProfilesLoaded(true);
+    } catch {
+      // Ignore transient load error
+    }
   }, []);
 
   useEffect(() => {
     void loadProfiles();
   }, [loadProfiles]);
 
-  // If a session-restored profile was deleted elsewhere, clear its selection safely
+  // Clear stale selectedProfileId even if the last remaining profile was deleted
   useEffect(() => {
-    if (!sessionHydrated || !selectedProfileId || profiles.length === 0) return;
+    if (!sessionHydrated || !profilesLoaded || !selectedProfileId) return;
     const exists = profiles.some((item) => item.id === selectedProfileId);
     if (!exists) {
       setSelectedProfileId("");
+      setReferenceQualityReport(undefined);
     }
-  }, [profiles, selectedProfileId, sessionHydrated]);
+  }, [profiles, profilesLoaded, selectedProfileId, sessionHydrated]);
 
+  // AbortController prevents slower older normalization responses from overwriting newer edits
   const refreshNormalization = useCallback(async () => {
+    normAbortRef.current?.abort();
+
     if (detectScriptLanguage(spokenScript).code !== "my" || spokenScript.length < 10) {
       setNormalization(undefined);
       setNormalizationApproved(false);
+      setNormalizationLoading(false);
       return;
     }
+
+    const controller = new AbortController();
+    normAbortRef.current = controller;
     setNormalizationLoading(true);
     setNormalizationApproved(false);
+
     try {
       const response = await fetch("/api/burmese/normalize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script })
+        body: JSON.stringify({ script }),
+        signal: controller.signal
       });
       if (!response.ok) throw new Error("Could not prepare Burmese pronunciation preview.");
-      setNormalization((await response.json()) as BurmeseNormalizationResult);
-    } catch {
-      setNormalization(undefined);
+      const data = (await response.json()) as BurmeseNormalizationResult;
+      if (!controller.signal.aborted) {
+        setNormalization(data);
+      }
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "AbortError") return;
+      if (!controller.signal.aborted) {
+        setNormalization(undefined);
+      }
     } finally {
-      setNormalizationLoading(false);
+      if (!controller.signal.aborted) {
+        setNormalizationLoading(false);
+      }
     }
   }, [script, spokenScript]);
 
@@ -438,70 +464,8 @@ export default function Home() {
     return () => window.clearTimeout(timeout);
   }, [draftReady, script, title]);
 
-  const checkProviderHealth = useCallback(async (silent = false): Promise<boolean> => {
-    if (!silent) setProviderHealthLoading(true);
-    try {
-      const response = await fetch("/api/providers/voxcpm2/health", { cache: "no-store" });
-      const data = (await response.json()) as ProviderHealth;
-      setProviderHealth(data);
-      return data.ok === true;
-    } catch {
-      setProviderHealth({
-        ok: false,
-        status: "unavailable",
-        message: "Could not reach the Delights Voice server health route.",
-        checkedAt: new Date().toISOString()
-      });
-      return false;
-    } finally {
-      if (!silent) setProviderHealthLoading(false);
-    }
-  }, []);
-
-  const refreshProviderHealth = useCallback(async () => {
-    setHealthPollEpoch((value) => value + 1);
-    window.dispatchEvent(new Event("delights-engine-changed"));
-    await checkProviderHealth(false);
-  }, [checkProviderHealth]);
-
-  useEffect(() => {
-    void checkProviderHealth(false);
-    const onEngineChanged = () => void checkProviderHealth(true);
-    window.addEventListener("delights-engine-changed", onEngineChanged);
-    return () => window.removeEventListener("delights-engine-changed", onEngineChanged);
-  }, [checkProviderHealth]);
-
   const engineReady = providerHealth?.ok === true;
   const isOnlineBackend = providerHealth?.backend === "huggingface-space";
-
-  // Auto-poll every 3s while engine is connecting/warming up
-  useEffect(() => {
-    if (engineReady) return;
-
-    let cancelled = false;
-    let attempts = 0;
-    let timer: number | undefined;
-
-    const scheduleNext = () => {
-      if (cancelled || attempts >= 40) return;
-      timer = window.setTimeout(async () => {
-        if (cancelled) return;
-        if (document.visibilityState === "visible") {
-          attempts += 1;
-          const ready = await checkProviderHealth(true);
-          if (ready || cancelled) return;
-        }
-        scheduleNext();
-      }, 3000);
-    };
-
-    scheduleNext();
-
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [engineReady, healthPollEpoch, checkProviderHealth]);
 
   const scriptError = useMemo(() => {
     const trimmed = script.trim();
@@ -797,8 +761,6 @@ export default function Home() {
             profiles={profiles}
             selectedProfileId={selectedProfileId}
             referenceAudioError={referenceRequirementError}
-            providerHealth={providerHealth}
-            providerHealthLoading={providerHealthLoading}
             onSpeedChange={setSpeed}
             onEmotionChange={setEmotion}
             onStyleIntensityChange={setStyleIntensity}
@@ -812,7 +774,6 @@ export default function Home() {
             onProfileSave={(name, consent) => void saveProfile(name, consent)}
             onProfileDelete={() => void deleteProfile()}
             onLexiconSaved={() => void refreshNormalization()}
-            onRefreshProviderHealth={refreshProviderHealth}
           />
           <GenerateButton
             disabled={generateDisabled || capabilityDisabled}

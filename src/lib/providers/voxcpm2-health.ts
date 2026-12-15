@@ -23,14 +23,29 @@ const LEGACY_INVALID_HF_URL = "https://openbmb-voxcpm2.hf.space";
 
 export function isLocalVoxCPM2Url(baseUrl: string) {
   try {
-    const hostname = new URL(baseUrl).hostname.replace(/^[|]$/g, "");
+    const hostname = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "");
     return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0" || hostname === "::1";
   } catch {
     return false;
   }
 }
 
-function toFastProbeBaseUrl(baseUrl: string) {
+/**
+ * Only allow forwarding HF_TOKEN to official Hugging Face hosts so tokens never leak to third-party URLs.
+ */
+export function isHuggingFaceHost(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "huggingface.co" || host.endsWith(".huggingface.co") || host.endsWith(".hf.space");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts localhost to 127.0.0.1 on local calls to avoid Windows IPv6 (::1) connect fallback delays.
+ */
+export function toFastLocalBaseUrl(baseUrl: string): string {
   try {
     const parsed = new URL(baseUrl);
     if (parsed.hostname === "localhost" || parsed.hostname === "::1" || parsed.hostname === "[::1]") {
@@ -113,7 +128,7 @@ export async function supportsLocalDirectApi(baseUrl: string): Promise<boolean> 
   if (!isLocalVoxCPM2Url(baseUrl)) return false;
   if (!(await isLocalPortOpen(baseUrl))) return false;
   try {
-    const probeBase = toFastProbeBaseUrl(baseUrl);
+    const probeBase = toFastLocalBaseUrl(baseUrl);
     const response = await fetchWithTimeout(
       `${probeBase}/api/health`,
       { method: "GET", headers: { Accept: "application/json" }, cache: "no-store" },
@@ -183,11 +198,11 @@ async function probeJson(baseUrl: string, endpoint: string, hfToken?: string) {
   const startedAt = Date.now();
   const isLocal = isLocalVoxCPM2Url(baseUrl);
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (!isLocal && hfToken) {
+  if (!isLocal && hfToken && isHuggingFaceHost(baseUrl)) {
     headers.Authorization = `Bearer ${hfToken}`;
   }
 
-  const probeBase = isLocal ? toFastProbeBaseUrl(baseUrl) : baseUrl;
+  const probeBase = isLocal ? toFastLocalBaseUrl(baseUrl) : baseUrl;
   const response = await fetchWithTimeout(`${probeBase}${endpoint}`, {
     method: "GET",
     headers,
@@ -248,7 +263,6 @@ export async function checkVoxCPM2Health(): Promise<VoxCPM2Health> {
   const baseUrl = await getVoxCPM2BaseUrl();
   const isLocal = isLocalVoxCPM2Url(baseUrl);
 
-  // Instant return when local server is stopped — eliminates Windows localhost IPv6 lag
   if (isLocal && !(await isLocalPortOpen(baseUrl))) {
     return makeHealth("unavailable", {
       baseUrl,
@@ -258,7 +272,7 @@ export async function checkVoxCPM2Health(): Promise<VoxCPM2Health> {
     });
   }
 
-  const hfToken = isLocal ? undefined : await getHFToken();
+  const hfToken = !isLocal && isHuggingFaceHost(baseUrl) ? await getHFToken() : undefined;
 
   try {
     if (isLocal) {

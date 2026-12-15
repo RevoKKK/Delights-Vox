@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import {
   EMOTION_PRESETS,
@@ -9,24 +7,15 @@ import {
   VOCALIZATION_PRESETS
 } from "@/lib/emotion-tags";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import { DEFAULT_AUTO_TAG_MODEL, isValidGeminiModelId } from "@/lib/script-rewrite";
+import { getGeminiApiKey } from "@/lib/storage/env-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function resolveGeminiApiKey(): Promise<string> {
-  try {
-    const envPath = path.join(process.cwd(), ".env.local");
-    const content = await readFile(envPath, "utf8");
-    const match = content.match(/^\s*GEMINI_API_KEY\s*=\s*(.+)\s*$/m);
-    if (match?.[1]) {
-      const cleaned = match[1].trim().replace(/^["']|["']$/g, "");
-      if (cleaned) return cleaned;
-    }
-  } catch {
-    // Fallback to process.env below
-  }
-
-  return (process.env.GEMINI_API_KEY || "").trim();
+function getGeminiRequestTimeout() {
+  const parsed = Number(process.env.GEMINI_REQUEST_TIMEOUT || 60000);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 60000;
 }
 
 function normalizeForComparison(text: string): string {
@@ -35,8 +24,9 @@ function normalizeForComparison(text: string): string {
 
 function stripUnsupportedBrackets(text: string): string {
   return text.replace(/\[[^\]]+\]/g, (token) => {
-    const valid = token.match(INLINE_TAG_REGEX);
-    return valid && valid[0] === token ? token : "";
+    INLINE_TAG_REGEX.lastIndex = 0;
+    const match = INLINE_TAG_REGEX.exec(token);
+    return match && match[0] === token ? token.toLowerCase() : "";
   });
 }
 
@@ -50,22 +40,41 @@ function enforceOriginalTextIntegrity(originalPlain: string, candidate: string):
     return cleaned;
   }
 
-  // Paragraph-level safety fallback: never allow even a single original word to change
+  // Content-aligned fallback: match non-empty lines sequentially so blank-line shifts never misattach tags
   const origLines = originalPlain.replace(/\r\n/g, "\n").split("\n");
-  const candLines = cleaned.split("\n");
+  const candNonEmpty = cleaned
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => ({
+      raw: line,
+      plain: normalizeForComparison(stripInlineEmotionTags(line))
+    }));
 
-  const rebuilt = origLines.map((origLine, index) => {
-    const trimmedOrig = origLine.trim();
-    if (!trimmedOrig) return origLine;
+  let candCursor = 0;
 
-    const candLine = candLines[index] ?? "";
-    if (normalizeForComparison(stripInlineEmotionTags(candLine)) === normalizeForComparison(origLine)) {
-      return candLine;
+  const rebuilt = origLines.map((origLine) => {
+    const origNorm = normalizeForComparison(origLine);
+    if (!origNorm) return origLine;
+
+    let matched: { raw: string; plain: string } | undefined;
+
+    // 1. Exact content match searching forward from cursor
+    for (let i = candCursor; i < candNonEmpty.length; i += 1) {
+      if (candNonEmpty[i].plain === origNorm) {
+        matched = candNonEmpty[i];
+        candCursor = i + 1;
+        return matched.raw;
+      }
     }
 
-    // Preserve only valid leading/trailing tags from the candidate line onto the untouched original line
-    const leadingMatch = candLine.match(/^(\s*(?:\[[^\]]+\]\s*)+)/);
-    const trailingMatch = candLine.match(/((?:\s*\[[^\]]+\])+)\s*$/);
+    // 2. Fallback to current aligned non-empty candidate line — only extract safe boundary tags
+    const fallbackCand = candNonEmpty[candCursor];
+    if (!fallbackCand) return origLine;
+    candCursor += 1;
+
+    const leadingMatch = fallbackCand.raw.match(/^(\s*(?:\[[^\]]+\]\s*)+)/);
+    const trailingMatch = fallbackCand.raw.match(/((?:\s*\[[^\]]+\])+)\s*$/);
     const leadingTags = leadingMatch?.[1]?.match(INLINE_TAG_REGEX)?.join(" ") ?? "";
     const trailingTags = trailingMatch?.[1]?.match(INLINE_TAG_REGEX)?.join(" ") ?? "";
 
@@ -111,9 +120,12 @@ function buildAutoTagPrompt(plainScript: string): string {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { script?: string };
+    const body = (await request.json()) as { script?: string; model?: string };
     const rawScript = typeof body.script === "string" ? body.script : "";
     const plainScript = stripInlineEmotionTags(rawScript).trim();
+    const requestedModel = typeof body.model === "string" ? body.model.trim() : "";
+    const model =
+      requestedModel && isValidGeminiModelId(requestedModel) ? requestedModel : DEFAULT_AUTO_TAG_MODEL;
 
     if (!plainScript || plainScript.length < 10) {
       return NextResponse.json(
@@ -129,7 +141,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const apiKey = await resolveGeminiApiKey();
+    const apiKey = await getGeminiApiKey();
     if (!apiKey) {
       return NextResponse.json(
         { ok: false, code: "MISSING_API_KEY", error: "Gemini API key is not configured yet." },
@@ -137,24 +149,44 @@ export async function POST(request: Request) {
       );
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const geminiResponse = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: buildAutoTagPrompt(plainScript) }]
-          }
-        ],
-        generationConfig: {
-          temperature: 0.2
-        }
-      })
-    });
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), getGeminiRequestTimeout());
 
-    const payload = (await geminiResponse.json()) as {
+    let geminiResponse: Response;
+    try {
+      geminiResponse = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: buildAutoTagPrompt(plainScript) }]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.2
+          }
+        }),
+        signal: controller.signal
+      });
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "AbortError") {
+        return NextResponse.json(
+          { ok: false, error: "Gemini Auto Add timed out. Try a faster model or shorter script." },
+          { status: 504 }
+        );
+      }
+      throw caught;
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const payload = (await geminiResponse.json().catch(() => ({}))) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       error?: { message?: string };
     };
@@ -163,7 +195,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           ok: false,
-          error: payload.error?.message || "Gemini API request failed. Please check your API key."
+          error: payload.error?.message || "Gemini API request failed. Please check your API key or model."
         },
         { status: geminiResponse.status >= 400 && geminiResponse.status < 500 ? 400 : 502 }
       );
@@ -189,6 +221,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      model,
       taggedScript: safeTaggedScript,
       tagCount
     });

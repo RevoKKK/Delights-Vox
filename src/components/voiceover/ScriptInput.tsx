@@ -7,6 +7,7 @@ import {
   KeyRound,
   Keyboard,
   Loader2,
+  RefreshCw,
   Sparkles,
   Undo2,
   WandSparkles,
@@ -20,6 +21,11 @@ import {
   VOCALIZATION_PRESETS
 } from "@/lib/emotion-tags";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import {
+  DEFAULT_AUTO_TAG_MODEL,
+  GEMINI_REWRITE_MODELS,
+  type GeminiModelOption
+} from "@/lib/script-rewrite";
 
 interface ScriptInputProps {
   title: string;
@@ -37,6 +43,13 @@ interface GeminiSettingsResponse {
   maskedKey: string;
 }
 
+interface GeminiModelsResponse {
+  source?: "live" | "curated";
+  models?: GeminiModelOption[];
+}
+
+const AUTO_TAG_MODEL_SESSION_KEY = "delights-autotag-model-v1";
+
 const emotionItems = EMOTION_PRESETS.filter((item) => item.category === "emotion");
 const deliveryItems = EMOTION_PRESETS.filter((item) => item.category === "delivery");
 
@@ -48,6 +61,9 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
   // Auto Add (Gemini) state
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [maskedGeminiKey, setMaskedGeminiKey] = useState("");
+  const [autoTagModel, setAutoTagModel] = useState<string>(DEFAULT_AUTO_TAG_MODEL);
+  const [availableModels, setAvailableModels] = useState<GeminiModelOption[]>([...GEMINI_REWRITE_MODELS]);
+  const [modelsLoading, setModelsLoading] = useState(false);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState("");
   const [keySaveStatus, setKeySaveStatus] = useState<KeySaveStatus>("idle");
@@ -58,6 +74,26 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
   const [autoTagStatus, setAutoTagStatus] = useState("");
   const [autoTagError, setAutoTagError] = useState("");
   const [undoScript, setUndoScript] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedModel = sessionStorage.getItem(AUTO_TAG_MODEL_SESSION_KEY);
+      if (savedModel && savedModel.trim()) {
+        setAutoTagModel(savedModel.trim());
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  const handleModelChange = (nextModel: string) => {
+    setAutoTagModel(nextModel);
+    try {
+      sessionStorage.setItem(AUTO_TAG_MODEL_SESSION_KEY, nextModel);
+    } catch {
+      // Ignore storage write errors
+    }
+  };
 
   const loadGeminiSettings = useCallback(async () => {
     try {
@@ -72,9 +108,31 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
     }
   }, []);
 
+  const loadGeminiModels = useCallback(async () => {
+    setModelsLoading(true);
+    try {
+      const response = await fetch("/api/settings/gemini/models", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as GeminiModelsResponse;
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        setAvailableModels(data.models);
+      }
+    } catch {
+      // Keep built-in fallback models
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadGeminiSettings();
   }, [loadGeminiSettings]);
+
+  useEffect(() => {
+    if (keyModalOpen) {
+      void loadGeminiModels();
+    }
+  }, [keyModalOpen, loadGeminiModels]);
 
   const tagCount = useMemo(() => {
     const matches = script.match(INLINE_TAG_REGEX);
@@ -144,11 +202,12 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
       const response = await fetch("/api/script/auto-tag", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script })
+        body: JSON.stringify({ script, model: autoTagModel })
       });
       const data = (await response.json()) as {
         ok?: boolean;
         code?: string;
+        model?: string;
         taggedScript?: string;
         tagCount?: number;
         error?: string;
@@ -170,9 +229,10 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
       setUndoScript(script);
       onScriptChange(data.taggedScript);
       const added = data.tagCount ?? 0;
+      const usedModel = data.model || autoTagModel;
       setAutoTagStatus(
         added > 0
-          ? `Added ${added} voice ${added === 1 ? "tag" : "tags"} without changing your original text.`
+          ? `Added ${added} voice ${added === 1 ? "tag" : "tags"} (${usedModel}) without changing your original text.`
           : "No additional tags needed for this script."
       );
     } catch (caught) {
@@ -220,6 +280,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
       setMaskedGeminiKey(data.maskedKey || "");
       setKeySaveStatus("saved");
       setPendingAutoTag(false);
+      void loadGeminiModels();
 
       window.setTimeout(() => {
         setKeyModalOpen(false);
@@ -310,7 +371,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                 ? "Configure Gemini API key to auto-insert voice tags without changing your text"
                 : spokenText.length < 10
                   ? "Paste at least 10 characters of script to use Auto Add"
-                  : "Auto-insert voice & pause tags using Gemini without changing a single word"
+                  : `Auto-insert voice & pause tags using ${autoTagModel} without changing a single word`
             }
             className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-accent/15 px-3 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -326,8 +387,12 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
               setKeySaveStatus("idle");
               setKeyModalOpen(true);
             }}
-            title={geminiConfigured ? `Gemini API Key configured (${maskedGeminiKey})` : "Set Gemini API Key for Auto Add"}
-            aria-label="Gemini API key settings"
+            title={
+              geminiConfigured
+                ? `Gemini Auto Add (${autoTagModel}) · Key ${maskedGeminiKey}`
+                : "Set Gemini API Key & Model for Auto Add"
+            }
+            aria-label="Gemini API key and model settings"
             className="studio-soft-chip-bg relative grid h-7 w-7 place-items-center rounded-full border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text"
           >
             <KeyRound size={12} />
@@ -435,7 +500,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
         <span className="font-medium tabular-nums text-studio-muted">{spokenWordCount} spoken words</span>
       </div>
 
-      {/* Gemini API Key Modal for Auto Add */}
+      {/* Gemini Auto Add Model & API Key Modal */}
       {keyModalOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 px-4 backdrop-blur-sm">
           <section
@@ -451,9 +516,11 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                 </div>
                 <div>
                   <h2 id="voiceover-gemini-key-title" className="text-base font-semibold text-studio-text">
-                    Gemini API Key
+                    Gemini Auto Add Settings
                   </h2>
-                  <p className="text-xs text-studio-muted">Required for Auto Add voice tags (original text stays unchanged).</p>
+                  <p className="text-xs text-studio-muted">
+                    Choose model and API key for voice tagging (original text stays unchanged).
+                  </p>
                 </div>
               </div>
               <button
@@ -462,7 +529,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                   setKeyModalOpen(false);
                   setPendingAutoTag(false);
                 }}
-                aria-label="Close Gemini key dialog"
+                aria-label="Close Gemini settings dialog"
                 className="studio-soft-chip-bg grid h-8 w-8 shrink-0 place-items-center rounded-xl border text-studio-muted transition hover:text-studio-text"
               >
                 <X size={15} />
@@ -471,7 +538,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
 
             <div className="grid gap-3.5">
               <div className="studio-control-bg flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs">
-                <span className="text-studio-muted">Status</span>
+                <span className="text-studio-muted">API Key Status</span>
                 <span
                   className={
                     geminiConfigured
@@ -483,8 +550,35 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                 </span>
               </div>
 
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wide text-studio-muted">
+                  <label htmlFor="autotag-model">Auto Add Model</label>
+                  <button
+                    type="button"
+                    disabled={modelsLoading}
+                    onClick={() => void loadGeminiModels()}
+                    className="inline-flex items-center gap-1 normal-case tracking-normal text-studio-accent hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw size={11} className={modelsLoading ? "animate-spin" : ""} />
+                    {modelsLoading ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+                <select
+                  id="autotag-model"
+                  value={autoTagModel}
+                  onChange={(event) => handleModelChange(event.target.value)}
+                  className="studio-control-bg rounded-xl border px-3 py-2.5 text-sm text-studio-text outline-none focus:border-studio-accent"
+                >
+                  {availableModels.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <label className="grid gap-1.5 text-xs font-semibold uppercase tracking-wide text-studio-muted">
-                API Key
+                API Key {geminiConfigured && <span className="font-normal normal-case">(optional to replace)</span>}
                 <input
                   type="password"
                   value={geminiApiKey}
@@ -494,7 +588,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                       void saveGeminiApiKey();
                     }
                   }}
-                  placeholder="Paste your Gemini API key"
+                  placeholder={geminiConfigured ? "Paste a new key to replace" : "Paste your Gemini API key"}
                   className="studio-control-bg rounded-xl border px-3.5 py-2.5 text-sm font-normal normal-case tracking-normal text-studio-text outline-none transition focus:border-studio-accent"
                 />
               </label>

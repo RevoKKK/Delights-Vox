@@ -6,13 +6,14 @@ import {
   VOICE_VOCALIZATIONS
 } from "@/lib/emotion-tags";
 import {
-  GEMINI_REWRITE_MODELS,
-  type GeminiRewriteModel
+  DEFAULT_REWRITE_MODEL,
+  isValidGeminiModelId
 } from "@/lib/script-rewrite";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
 import { getGeminiApiKey } from "@/lib/storage/env-store";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const requestSchema = z.object({
   title: z.string().trim().max(100).optional().or(z.literal("")),
@@ -21,7 +22,11 @@ const requestSchema = z.object({
     .trim()
     .min(10, "Script must be at least 10 characters")
     .max(MAX_SCRIPT_CHARACTERS, `Script must be ${MAX_SCRIPT_CHARACTERS.toLocaleString()} characters or fewer`),
-  model: z.enum(GEMINI_REWRITE_MODELS.map((item) => item.id) as [GeminiRewriteModel, ...GeminiRewriteModel[]]),
+  model: z
+    .string()
+    .trim()
+    .default(DEFAULT_REWRITE_MODEL)
+    .refine(isValidGeminiModelId, "Invalid Gemini model ID"),
   keepBurmese: z.boolean().optional(),
   autoEmotionTags: z.boolean().optional()
 });
@@ -140,16 +145,19 @@ async function callGemini(input: z.infer<typeof requestSchema>) {
       {
         status: "failed",
         error: "Gemini API key is not configured.",
-        message: "Add GEMINI_API_KEY to .env.local, then restart the app."
+        message: "Add GEMINI_API_KEY in Gemini API Settings first."
       },
       { status: 503 }
     );
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent`;
   const response = await fetchGeminiWithTimeout(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
     body: JSON.stringify({
       contents: [
         {

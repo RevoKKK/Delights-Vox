@@ -18,21 +18,23 @@ public static class DwmRoundedCorner {
     }
 } catch {}
 
-$AppVersion = "v1.0.0"
-$ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot   = Split-Path -Parent $ScriptDir
-$ServerDir  = Join-Path $RepoRoot "local-server"
-$NextBin    = Join-Path $RepoRoot "node_modules\next\dist\bin\next"
-$PidFile    = Join-Path $RepoRoot "data\voxcpm-local.pid"
-$LogDir     = Join-Path $RepoRoot "data\logs"
-$ProfileDir = Join-Path $RepoRoot "data\app-window-profile"
-$IconPath   = Join-Path $RepoRoot "public\delights-voice.ico"
-$SplashPng  = Join-Path $RepoRoot "public\delights-voice-logo.png"
-$SourcePng  = Join-Path $RepoRoot "public\app-icon.png"
-$StudioUrl  = "http://localhost:3000"
+$AppVersion     = "v1.0.0"
+$ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot       = Split-Path -Parent $ScriptDir
+$ServerDir      = Join-Path $RepoRoot "local-server"
+$NextBin        = Join-Path $RepoRoot "node_modules\next\dist\bin\next"
+$PidFile        = Join-Path $RepoRoot "data\voxcpm-local.pid"
+$LogDir         = Join-Path $RepoRoot "data\logs"
+$ProfileDir     = Join-Path $RepoRoot "data\app-window-profile"
+$AssetsIconsDir = Join-Path $RepoRoot "public\assets\icons"
+$IconPath       = Join-Path $AssetsIconsDir "delights-voice.ico"
+$SplashPng      = Join-Path $AssetsIconsDir "delights-voice-logo.png"
+$SourcePng      = Join-Path $AssetsIconsDir "app-icon.png"
+$StudioUrl      = "http://localhost:3000"
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
+New-Item -ItemType Directory -Force -Path $AssetsIconsDir | Out-Null
 
 # ------------------------------------------------------------------
 # Single-Instance Check: if already running, reopen Studio window
@@ -61,6 +63,11 @@ if ((-not (Test-Path $IconPath)) -or (-not (Test-Path $SplashPng))) {
         try { & $iconGen | Out-Null } catch {}
     }
 }
+
+# Graceful fallback if legacy icons still sit in public\
+if (-not (Test-Path $IconPath))  { $legacy = Join-Path $RepoRoot "public\delights-voice.ico"; if (Test-Path $legacy) { $IconPath = $legacy } }
+if (-not (Test-Path $SplashPng)) { $legacy = Join-Path $RepoRoot "public\delights-voice-logo.png"; if (Test-Path $legacy) { $SplashPng = $legacy } }
+if (-not (Test-Path $SourcePng)) { $legacy = Join-Path $RepoRoot "public\app-icon.png"; if (Test-Path $legacy) { $SourcePng = $legacy } }
 
 $script:AppIcon = if (Test-Path $IconPath) {
     try { New-Object System.Drawing.Icon($IconPath, 32, 32) } catch { New-Object System.Drawing.Icon($IconPath) }
@@ -153,10 +160,10 @@ function Start-NextServer {
     $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
 
     if ($hasProdBuild -and $nodeCmd -and (Test-Path $NextBin)) {
-        # Direct node launch skips cmd.exe + npm overhead for instant startup
+        # Direct node launch bound strictly to 127.0.0.1 (never exposed to Wi-Fi/LAN)
         $env:NODE_ENV = "production"
         $script:NextProc = Start-Process -FilePath $nodeCmd.Source `
-            -ArgumentList "`"$NextBin`" start -p 3000" `
+            -ArgumentList "`"$NextBin`" start -H 127.0.0.1 -p 3000" `
             -WorkingDirectory $RepoRoot `
             -WindowStyle Hidden `
             -RedirectStandardOutput $webOut `
@@ -165,7 +172,7 @@ function Start-NextServer {
     } else {
         $npmScript = if ($hasProdBuild) { "start" } else { "dev" }
         $script:NextProc = Start-Process -FilePath "cmd.exe" `
-            -ArgumentList "/c npm run $npmScript" `
+            -ArgumentList "/c npm run $npmScript -- -H 127.0.0.1 -p 3000" `
             -WorkingDirectory $RepoRoot `
             -WindowStyle Hidden `
             -RedirectStandardOutput $webOut `

@@ -14,11 +14,11 @@ const LOCAL_HOST = "127.0.0.1";
 const LOCAL_URL = `http://${LOCAL_HOST}:${LOCAL_PORT}`;
 const pidFile = path.join(dataDir, "voxcpm-local.pid");
 const projectRoot = process.cwd();
-const serverDir = path.join(projectRoot, "local-server");
-const serverScriptPath = path.join(serverDir, "server.py");
-const winVenvPython = path.join(serverDir, ".voxcpm-venv", "Scripts", "python.exe");
-const unixVenvPython = path.join(serverDir, ".voxcpm-venv", "bin", "python");
-const bashLauncherPath = path.join(projectRoot, "scripts", "voxcpm-local.sh");
+const serverDir = path.join(/*turbopackIgnore: true*/ process.cwd(), "local-server");
+const serverScriptPath = path.join(/*turbopackIgnore: true*/ serverDir, "server.py");
+const winVenvPython = path.join(/*turbopackIgnore: true*/ serverDir, ".voxcpm-venv", "Scripts", "python.exe");
+const unixVenvPython = path.join(/*turbopackIgnore: true*/ serverDir, ".voxcpm-venv", "bin", "python");
+const bashLauncherPath = path.join(/*turbopackIgnore: true*/ process.cwd(), "scripts", "voxcpm-local.sh");
 
 async function fileExists(targetPath: string) {
   return fs.access(targetPath).then(() => true).catch(() => false);

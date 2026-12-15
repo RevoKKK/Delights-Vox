@@ -63,7 +63,14 @@ import {
   TimeoutError,
   withRetry
 } from "./hf-utils";
-import { getHFToken, getVoxCPM2BaseUrl, isLocalVoxCPM2Endpoint, supportsLocalDirectApi } from "./voxcpm2-health";
+import {
+  getHFToken,
+  getVoxCPM2BaseUrl,
+  isHuggingFaceHost,
+  isLocalVoxCPM2Endpoint,
+  supportsLocalDirectApi,
+  toFastLocalBaseUrl
+} from "./voxcpm2-health";
 
 interface ChunkSynthContext {
   emotion: VoiceEmotion;
@@ -512,7 +519,7 @@ function getOutlierMaxRetries(stats: TakeStats, baseline: TakeStats[], isExpress
 async function downloadRemoteAudio(audioUrl: string, hfToken?: string) {
   const response = await fetchWithTimeout(audioUrl, {
     method: "GET",
-    headers: buildHFHeaders(hfToken)
+    headers: buildHFHeaders(isHuggingFaceHost(audioUrl) ? hfToken : undefined)
   });
   assertOkResponse(response, "VoxCPM2 audio download failed");
 
@@ -663,9 +670,10 @@ async function generateRemote(input: GenerateVoiceInput) {
   await ensureDataDirs();
   await pruneOldCheckpoints();
 
-  const baseUrl = await getVoxCPM2BaseUrl();
+  const rawBaseUrl = await getVoxCPM2BaseUrl();
   const isLocal = await isLocalVoxCPM2Endpoint();
-  const hfToken = isLocal ? undefined : (await getHFToken()) || undefined;
+  const baseUrl = isLocal ? toFastLocalBaseUrl(rawBaseUrl) : rawBaseUrl;
+  const hfToken = !isLocal && isHuggingFaceHost(baseUrl) ? (await getHFToken()) || undefined : undefined;  
   const useDirectApi = isLocal ? await supportsLocalDirectApi(baseUrl) : false;
   const baseEmotion = normalizeVoiceEmotion(input.emotion);
   const styleIntensity = normalizeStyleIntensity(input.styleIntensity);
@@ -1208,10 +1216,11 @@ export async function regenerateSingleJobChunk(
 
   const chunkEmotion = options.emotion !== undefined ? normalizeVoiceEmotion(options.emotion) : target.emotion;
   const chunkVocalizations = options.vocalizations !== undefined ? options.vocalizations : target.vocalizations;
-
-  const baseUrl = await getVoxCPM2BaseUrl();
+  
+  const rawBaseUrl = await getVoxCPM2BaseUrl();
   const isLocal = await isLocalVoxCPM2Endpoint();
-  const hfToken = isLocal ? undefined : (await getHFToken()) || undefined;
+  const baseUrl = isLocal ? toFastLocalBaseUrl(rawBaseUrl) : rawBaseUrl;
+  const hfToken = !isLocal && isHuggingFaceHost(baseUrl) ? (await getHFToken()) || undefined : undefined;
   const useDirectApi = isLocal ? await supportsLocalDirectApi(baseUrl) : false;
 
   const refDataUrl = await readJobReferenceDataUrl(manifest);

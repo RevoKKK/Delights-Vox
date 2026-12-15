@@ -25,20 +25,30 @@ function formatTime(seconds: number) {
 
 export function AudioPreview({ result }: AudioPreviewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackRateRef = useRef(1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
+  // Reset timeline ONLY when a new audio file loads
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     if (audioRef.current) {
       audioRef.current.pause();
+      audioRef.current.playbackRate = playbackRateRef.current;
+    }
+  }, [result?.audioUrl]);
+
+  // Apply playback rate live without pausing or resetting currentTime
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+    if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate;
     }
-  }, [result?.audioUrl, playbackRate]);
+  }, [playbackRate]);
 
   const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
@@ -69,9 +79,6 @@ export function AudioPreview({ result }: AudioPreviewProps) {
 
   function changePlaybackRate(rate: number) {
     setPlaybackRate(rate);
-    if (audioRef.current) {
-      audioRef.current.playbackRate = rate;
-    }
   }
 
   function handleDownload() {
@@ -105,7 +112,10 @@ export function AudioPreview({ result }: AudioPreviewProps) {
               ref={audioRef}
               preload="metadata"
               src={result.audioUrl}
-              onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+              onLoadedMetadata={(event) => {
+                event.currentTarget.playbackRate = playbackRateRef.current;
+                setDuration(event.currentTarget.duration);
+              }}
               onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
               onEnded={() => setIsPlaying(false)}
             />

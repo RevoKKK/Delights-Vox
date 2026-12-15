@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { HistoryPanel } from "@/components/HistoryPanel";
-import { StudioPageShell } from "@/components/StudioPageShell";
+import { HistoryPanel } from "@/components/history/HistoryPanel";
+import { StudioPageShell } from "@/components/layout/StudioPageShell";
 import type { ListeningReview } from "@/lib/types";
 
 interface HistoryJob {

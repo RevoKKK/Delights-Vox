@@ -13,7 +13,7 @@ import {
   HardDrive,
   RefreshCcw
 } from "lucide-react";
-import { StudioPageShell } from "@/components/StudioPageShell";
+import { StudioPageShell } from "@/components/layout/StudioPageShell";
 
 interface LocalFile {
   name: string;
