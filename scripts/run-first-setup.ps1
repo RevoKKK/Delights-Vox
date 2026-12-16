@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet("Fast", "Full", "Rebuild")]
     [string]$Mode = "Fast",
     [switch]$CreateShortcut,
@@ -16,7 +16,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
 Set-Location $RepoRoot
 
-function Write-Step($Title) {
+function Write-Step([string]$Title) {
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor DarkCyan
     Write-Host "  $Title" -ForegroundColor Cyan
@@ -51,7 +51,7 @@ function Stop-NextServerOnly {
 
 try {
     if ($Mode -eq "Rebuild") {
-        Write-Step "Code Changes Detected — Rebuilding Delights Voice Clone"
+        Write-Step "Code Changes Detected - Rebuilding Delights Voice Clone"
         Stop-NextServerOnly
 
         if ($NeedsInstall) {
@@ -75,7 +75,7 @@ try {
     }
 
     if ($Mode -eq "Full") {
-        Write-Step "Running Full Local GPU + Online Setup"
+        Write-Step "Running Full Local GPU and Online Setup"
         $fullScript = Join-Path $ScriptDir "setup-delights.ps1"
         if (-not (Test-Path $fullScript)) {
             throw "Missing setup script: $fullScript"
@@ -87,7 +87,6 @@ try {
     } else {
         Write-Step "Fast Setup (Online Hugging Face Mode)"
 
-        # 1. Check / auto-install Node.js 20+
         $nodeMajor = Get-NodeMajorVersion
         if ($nodeMajor -lt 20) {
             Write-Host "  Node.js 20+ not found. Attempting automatic install via winget..." -ForegroundColor Yellow
@@ -105,14 +104,12 @@ try {
         }
         Write-Host "  [OK] Node.js $(& node -v) detected." -ForegroundColor Green
 
-        # 2. Install npm dependencies
         Write-Step "Installing Web Studio Dependencies (npm install)"
         & npm install
         if ($LASTEXITCODE -ne 0) {
             throw "npm install failed with exit code $LASTEXITCODE."
         }
 
-        # 3. Build production bundle
         Write-Step "Building Delights Voice Clone Studio (npm run build)"
         & npm run build
         if ($LASTEXITCODE -ne 0) {
@@ -123,7 +120,7 @@ try {
     if ($CreateShortcut) {
         $shortcutScript = Join-Path $ScriptDir "install-app-shortcut.ps1"
         if (Test-Path $shortcutScript) {
-            Write-Step "Creating Desktop & Start Menu Shortcuts"
+            Write-Step "Creating Desktop and Start Menu Shortcuts"
             & $shortcutScript
         }
     }
