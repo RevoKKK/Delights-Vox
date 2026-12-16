@@ -65,6 +65,8 @@ try:
         device=None if DEVICE == "auto" else DEVICE,
     )
     print(f"{APP_TAG} model loaded on {model.tts_model.device}.", flush=True)
+    _cached_device = str(model.tts_model.device)
+    _cached_sample_rate = int(model.tts_model.sample_rate)
 except Exception as exc:  # noqa: BLE001
     print(f"{APP_TAG} FATAL: could not load VoxCPM2: {exc}", file=sys.stderr, flush=True)
     raise
@@ -112,6 +114,60 @@ except Exception as exc:  # noqa: BLE001
 
 
 INFERENCE_LOCK = threading.Lock()
+IDLE_UNLOAD_SECONDS = max(0, int(os.environ.get("VOXCPM_IDLE_UNLOAD_SECONDS", "900")))
+_last_used_at = time.monotonic()
+
+
+def ensure_model_loaded():
+    """Return the loaded VoxCPM model, transparently reloading if auto-unloaded while idle."""
+    global model, _cached_device, _cached_sample_rate, _last_used_at
+    if model is None:
+        print(f"{APP_TAG} reloading VoxCPM2 model after idle VRAM unload ...", flush=True)
+        model = VoxCPM.from_pretrained(
+            MODEL,
+            load_denoiser=LOAD_DENOISER,
+            device=None if DEVICE == "auto" else DEVICE,
+        )
+        _cached_device = str(model.tts_model.device)
+        _cached_sample_rate = int(model.tts_model.sample_rate)
+        print(f"{APP_TAG} model reloaded on {_cached_device}.", flush=True)
+    _last_used_at = time.monotonic()
+    return model
+
+
+def _unload_model_locked(reason: str = "idle") -> bool:
+    global model
+    if model is None:
+        return False
+    model = None
+    _cleanup_memory()
+    if torch.cuda.is_available() and hasattr(torch.cuda, "ipc_collect"):
+        try:
+            torch.cuda.ipc_collect()
+        except Exception:
+            pass
+    print(f"{APP_TAG} model unloaded ({reason}) — GPU VRAM released.", flush=True)
+    return True
+
+
+def _idle_vram_watchdog():
+    while True:
+        time.sleep(30)
+        if IDLE_UNLOAD_SECONDS <= 0 or model is None:
+            continue
+        if time.monotonic() - _last_used_at < IDLE_UNLOAD_SECONDS:
+            continue
+        if INFERENCE_LOCK.acquire(blocking=False):
+            try:
+                if model is not None and (time.monotonic() - _last_used_at) >= IDLE_UNLOAD_SECONDS:
+                    _unload_model_locked(reason=f"idle>{IDLE_UNLOAD_SECONDS}s")
+            finally:
+                INFERENCE_LOCK.release()
+
+
+if IDLE_UNLOAD_SECONDS > 0:
+    threading.Thread(target=_idle_vram_watchdog, name="vram-idle-watchdog", daemon=True).start()
+    print(f"{APP_TAG} auto-idle VRAM unload enabled ({IDLE_UNLOAD_SECONDS}s).", flush=True)
 
 
 def seed_inference(seed) -> int:
@@ -367,32 +423,35 @@ def _run_synthesis(
             kwargs["prompt_text"] = prompt_text.strip()
 
     with INFERENCE_LOCK:
+        active_model = ensure_model_loaded()
         stable_seed = seed_inference(consistency_seed)
         t0 = time.perf_counter()
         wav_np: Optional[np.ndarray] = None
+        sample_rate = int(active_model.tts_model.sample_rate)
+        device_str = str(active_model.tts_model.device)
         try:
             with torch.inference_mode():
-                wav = model.generate(**kwargs)
+                wav = active_model.generate(**kwargs)
                 if isinstance(wav, torch.Tensor):
                     wav_np = wav.detach().float().cpu().numpy()
                 else:
                     wav_np = np.asarray(wav, dtype=np.float32)
                 del wav
         finally:
+            _last_used_at = time.monotonic()
             _cleanup_memory()
         elapsed = time.perf_counter() - t0
 
     if wav_np is None or wav_np.size == 0:
         raise RuntimeError("VoxCPM2 returned empty audio.")
 
-    sample_rate = int(model.tts_model.sample_rate)
     duration_sec = round(float(wav_np.shape[0]) / sample_rate, 3)
     median_f0 = estimate_median_f0_hz(wav_np, sample_rate)
 
     print(
         f"{APP_TAG} generate seed={stable_seed} cfg={cfg:.2f} steps={timesteps} "
         f"dur={duration_sec:.2f}s f0={median_f0:.1f}Hz elapsed={elapsed:.2f}s "
-        f"device={model.tts_model.device}",
+        f"device={device_str}",
         flush=True,
     )
     meta = {
@@ -491,10 +550,19 @@ def api_health():
         "ok": True,
         "app": "Delights Vox",
         "direct_api": True,
-        "device": str(model.tts_model.device),
+        "model_loaded": model is not None,
+        "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
+        "device": _cached_device,
         "denoiser_loaded": LOAD_DENOISER,
-        "sample_rate": int(model.tts_model.sample_rate),
+        "sample_rate": _cached_sample_rate,
     }
+
+
+@app.post("/api/unload")
+def api_unload():
+    with INFERENCE_LOCK:
+        unloaded = _unload_model_locked(reason="manual")
+    return {"ok": True, "unloaded": unloaded, "model_loaded": model is not None}
 
 
 @app.post("/api/reference")

@@ -24,6 +24,7 @@ import { EMOTION_PRESETS } from "@/lib/emotion-tags";
 import { assessReferenceAudio } from "@/lib/reference-audio-quality";
 import type {
   CloneMode,
+  LoudnessTarget,
   ReferenceAudioPayload,
   ReferenceQualityReport,
   StyleIntensity,
@@ -48,6 +49,7 @@ interface VoiceSettingsProps {
   inferenceTimesteps: number;
   denoiseReference: boolean;
   normalizeText: boolean;
+  loudnessTarget: LoudnessTarget;
   referenceAudio?: ReferenceAudioPayload;
   referenceText: string;
   referenceQualityReport?: ReferenceQualityReport;
@@ -62,6 +64,7 @@ interface VoiceSettingsProps {
   onInferenceTimestepsChange: (value: number) => void;
   onDenoiseReferenceChange: (value: boolean) => void;
   onNormalizeTextChange: (value: boolean) => void;
+  onLoudnessTargetChange: (value: LoudnessTarget) => void;
   onReferenceAudioChange: (file: File | null) => void;
   onReferenceTextChange: (value: string) => void;
   onProfileSelect: (id: string) => void;
@@ -92,6 +95,7 @@ export function VoiceSettings({
   cloneStrength,
   denoiseReference,
   normalizeText,
+  loudnessTarget,
   referenceAudio,
   referenceText,
   referenceQualityReport,
@@ -107,6 +111,7 @@ export function VoiceSettings({
   onInferenceTimestepsChange,
   onDenoiseReferenceChange,
   onNormalizeTextChange,
+  onLoudnessTargetChange,
   onReferenceAudioChange,
   onReferenceTextChange,
   onProfileSelect,
@@ -133,6 +138,51 @@ export function VoiceSettings({
   const refBlobUrlRef = useRef<string | null>(null);
   const [refPlaying, setRefPlaying] = useState(false);
   const [refPlayError, setRefPlayError] = useState("");
+  const [cleanedPreviewLoading, setCleanedPreviewLoading] = useState(false);
+  const [cleanedPlaying, setCleanedPlaying] = useState(false);
+  const cleanedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const cleanedUrlRef = useRef<string | null>(null);
+
+  async function toggleCleanedPreview() {
+    setRefPlayError("");
+    if (cleanedPlaying && cleanedAudioRef.current) {
+      cleanedAudioRef.current.pause();
+      cleanedAudioRef.current.currentTime = 0;
+      setCleanedPlaying(false);
+      return;
+    }
+    setCleanedPreviewLoading(true);
+    try {
+      const response = await fetch("/api/reference/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          referenceAudio?.dataUrl ? { dataUrl: referenceAudio.dataUrl } : { profileId: selectedProfileId }
+        )
+      });
+      if (!response.ok) {
+        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "Could not preview cleaned reference.");
+      }
+      const blob = await response.blob();
+      if (cleanedUrlRef.current) URL.revokeObjectURL(cleanedUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      cleanedUrlRef.current = url;
+      const audio = new Audio(url);
+      cleanedAudioRef.current = audio;
+      audio.onended = () => setCleanedPlaying(false);
+      audio.onerror = () => {
+        setCleanedPlaying(false);
+        setRefPlayError("Failed to play cleaned reference preview.");
+      };
+      await audio.play();
+      setCleanedPlaying(true);
+    } catch (caught) {
+      setRefPlayError(caught instanceof Error ? caught.message : "Could not preview cleaned reference.");
+    } finally {
+      setCleanedPreviewLoading(false);
+    }
+  }
 
   const stopReferencePreview = () => {
     if (refAudioPlayerRef.current) {
@@ -338,15 +388,27 @@ export function VoiceSettings({
                   </p>
 
                   {(referenceAudio || selectedProfileId) && (
-                    <button
-                      type="button"
-                      onClick={() => void toggleReferencePreview()}
-                      title={refPlaying ? "Stop reference preview" : "Quick-play reference voice"}
-                      className="studio-soft-chip-bg inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
-                    >
-                      {refPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
-                      {refPlaying ? "Stop" : "Test"}
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void toggleReferencePreview()}
+                        title={refPlaying ? "Stop reference preview" : "Play original reference voice"}
+                        className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                      >
+                        {refPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+                        {refPlaying ? "Stop" : "Raw"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cleanedPreviewLoading}
+                        onClick={() => void toggleCleanedPreview()}
+                        title="Play studio-cleaned reference (80Hz HPF + RMS trimmed + -18 dBFS)"
+                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-2.5 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:opacity-50"
+                      >
+                        {cleanedPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+                        {cleanedPreviewLoading ? "..." : cleanedPlaying ? "Stop" : "Cleaned"}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -522,6 +584,38 @@ export function VoiceSettings({
             </div>
           </details>
         )}
+
+
+        <div className="grid gap-2 border-t border-studio-border/60 pt-4">
+          <div className="flex items-center justify-between text-sm font-medium text-studio-muted">
+            <span>Mastering Loudness</span>
+            <span className="text-[11px] font-normal text-studio-muted">
+              {loudnessTarget === "youtube" ? "-14 LUFS" : loudnessTarget === "podcast" ? "-16 LUFS" : "Peak -1 dB"}
+            </span>
+          </div>
+          <div className="studio-control-bg grid grid-cols-3 gap-1 rounded-xl border p-1">
+            {(
+              [
+                { id: "youtube", label: "YouTube" },
+                { id: "podcast", label: "Podcast" },
+                { id: "raw", label: "Raw Peak" }
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => onLoudnessTargetChange(option.id)}
+                className={`rounded-lg px-2 py-1.5 text-xs font-semibold transition ${
+                  loudnessTarget === option.id
+                    ? "bg-studio-accent text-white shadow-sm"
+                    : "text-studio-muted hover:text-studio-text"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="grid gap-3 border-t border-studio-border/60 pt-4">
           <label className="grid gap-2 text-sm font-medium text-studio-muted">

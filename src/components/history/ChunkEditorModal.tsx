@@ -21,6 +21,8 @@ interface ChunkTakeItem {
   charsPerSecond: number;
   medianF0Hz: number;
   activeRmsDbfs: number;
+  clippedRatio?: number;
+  qaWarning?: string;
   createdAt: string;
 }
 
@@ -41,6 +43,8 @@ interface ChunkItem {
   charsPerSecond: number;
   medianF0Hz: number;
   activeRmsDbfs: number;
+  clippedRatio?: number;
+  qaWarning?: string;
 }
 
 interface ChunkEditorModalProps {
@@ -338,11 +342,24 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
     }
   }
 
+  const [showFlaggedOnly, setShowFlaggedOnly] = useState(false);
   const neutralChunks = chunks.filter((chunk) => !isExpressiveChunk(chunk));
   const baselinePool = neutralChunks.length > 0 ? neutralChunks : chunks;
   const medianCps = medianValue(baselinePool.map((c) => c.charsPerSecond).filter((v) => v > 0));
   const medianF0 = medianValue(baselinePool.map((c) => c.medianF0Hz).filter((v) => v > 0));
   const modalBusy = regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null;
+  const isChunkFlagged = (chunk: ChunkItem) => {
+    if (chunk.qaWarning) return true;
+    const expressive = isExpressiveChunk(chunk);
+    if (expressive) return false;
+    const paceDrift =
+      medianCps > 0 ? Math.max(chunk.charsPerSecond / medianCps, medianCps / chunk.charsPerSecond) : 1;
+    const pitchSemitones =
+      medianF0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / medianF0)) : 0;
+    return paceDrift > 1.22 || pitchSemitones > 2.2;
+  };
+  const flaggedCount = chunks.filter(isChunkFlagged).length;
+  const visibleChunks = showFlaggedOnly ? chunks.filter(isChunkFlagged) : chunks;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 px-4 py-6 backdrop-blur-sm">
@@ -379,15 +396,33 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
           </p>
         )}
 
+        {!chunksLoading && flaggedCount > 0 && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs">
+            <span className="font-medium text-amber-700 dark:text-amber-300">
+              {flaggedCount} segment{flaggedCount > 1 ? "s" : ""} flagged by QA check — review or regenerate for steadier output.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFlaggedOnly((prev) => !prev)}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                showFlaggedOnly
+                  ? "border-amber-500 bg-amber-500 text-slate-950"
+                  : "border-amber-500/40 text-amber-700 hover:bg-amber-500/15 dark:text-amber-200"
+              }`}
+            >
+              {showFlaggedOnly ? "Showing Flagged Only" : `Show Flagged Only (${flaggedCount})`}
+            </button>
+          </div>
+        )}
         <div className="grid flex-1 gap-3 overflow-y-auto pr-1">
           {chunksLoading && <p className="py-6 text-center text-sm text-studio-muted">Loading segments...</p>}
-          {chunks.map((chunk) => {
+          {visibleChunks.map((chunk) => {
             const expressive = isExpressiveChunk(chunk);
             const paceDrift =
               medianCps > 0 ? Math.max(chunk.charsPerSecond / medianCps, medianCps / chunk.charsPerSecond) : 1;
             const pitchSemitones =
               medianF0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / medianF0)) : 0;
-            const flagged = !expressive && (paceDrift > 1.22 || pitchSemitones > 2.2);
+            const flagged = Boolean(chunk.qaWarning) || (!expressive && (paceDrift > 1.22 || pitchSemitones > 2.2));
             const isBusy = regeneratingIndex === chunk.index;
             const isApplyingSpeed = applyingSpeedIndex === chunk.index;
             const activePlayKey = `${chunk.index}:active`;
@@ -440,6 +475,13 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                       }
                     >
                       {chunk.charsPerSecond.toFixed(1)} cps
+                    </span>
+                    {chunk.qaWarning && (
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        QA: {chunk.qaWarning}
+                      </span>
+                    )}
+                    <span className="hidden">
                     </span>
                     {chunk.medianF0Hz > 0 && (
                       <span

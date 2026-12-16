@@ -11,7 +11,10 @@ import {
   matchPcm24ChunkLoudness,
   measurePcm24Chunk,
   mergeWavFiles,
+  masterLoudnessPcm24File,
   normalizeMasterPeak,
+  pcm24DurationSeconds,
+  preprocessReferenceAudioBuffer,
   timeStretchPcm24WavFile,
   trimSilenceEdges,
   validatePcm24MasterFile,
@@ -30,7 +33,7 @@ import {
 } from "../emotion-tags";
 import { ensureDataDirs, idStamp, outputsDir, safeJoin, sanitizeFilename } from "../file-utils";
 import { REMOTE_TTS_CHUNK_CHARACTERS, REMOTE_TTS_SENTENCE_MAX_CHARACTERS } from "../script-limits";
-import type { GenerateVoiceInput, GenerateVoiceResult, ReferenceAudioPayload } from "../types";
+import type { GenerateVoiceInput, GenerateVoiceResult, LoudnessTarget, ReferenceAudioPayload } from "../types";
 import { appendGenerationLog } from "../storage/generation-log";
 import {
   applyActiveTakeToChunk,
@@ -307,9 +310,13 @@ async function uploadReferenceAudioGradio(
   hfToken?: string
 ) {
   const { bytes, mimeType } = decodeReferenceAudio(referenceAudio);
-  const filename = sanitizeFilename(referenceAudio.filename || "reference.wav");
+  const preprocessed = await preprocessReferenceAudioBuffer(bytes);
+  const uploadBytes = preprocessed.wav;
+  const uploadMime = preprocessed.cleaned ? "audio/wav" : mimeType;
+  const baseName = sanitizeFilename(referenceAudio.filename || "reference.wav");
+  const filename = preprocessed.cleaned ? `${baseName.replace(/\.[^.]+$/, "")}.wav` : baseName;
   const form = new FormData();
-  form.append("files", new Blob([bytes], { type: mimeType }), filename);
+  form.append("files", new Blob([new Uint8Array(uploadBytes)], { type: uploadMime }), filename);
 
   const response = await fetchWithTimeout(`${baseUrl}/gradio_api/upload`, {
     method: "POST",
@@ -418,7 +425,7 @@ const BADCASE_MIN_SECONDS = 5;
 const BADCASE_MIN_CHARS_PER_SECOND = 4.5;
 const BADCASE_SILENCE_RMS_DBFS = -46;
 const BADCASE_MAX_CLIPPED_RATIO = 0.005;
-const BADCASE_TRUNCATION_MIN_CHARS = 35;
+const BADCASE_TRUNCATION_MIN_CHARS = 20;
 const BADCASE_TRUNCATION_MAX_CPS = 34;
 const FIRST_CHUNK_MIN_CPS = 5.5;
 const FIRST_CHUNK_MAX_CPS = 26;
@@ -454,9 +461,34 @@ function pitchDeltaSemitones(f0Hz: number, baselineHz: number) {
   return Math.abs(12 * Math.log2(f0Hz / baselineHz));
 }
 
+function countSpokenUnits(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  try {
+    const SegmenterCtor = (
+      Intl as unknown as {
+        Segmenter?: new (
+          locales?: string,
+          options?: { granularity: "grapheme" }
+        ) => { segment: (input: string) => Iterable<{ segment: string }> };
+      }
+    ).Segmenter;
+    if (typeof SegmenterCtor === "function") {
+      let count = 0;
+      for (const _part of new SegmenterCtor("my", { granularity: "grapheme" }).segment(trimmed)) {
+        count += 1;
+      }
+      return count;
+    }
+  } catch {
+    // Fallback below
+  }
+  return trimmed.replace(/\p{M}+/gu, "").length;
+}
+
 function takeStats(chunkText: string, wav: Buffer, medianF0Hz = 0): TakeStats {
   const measured = measurePcm24Chunk(wav);
-  const textLength = chunkText.trim().length;
+  const textLength = countSpokenUnits(chunkText);
   return {
     charsPerSecond: measured.durationSeconds > 0 ? textLength / measured.durationSeconds : Infinity,
     activeRmsDbfs: measured.activeRmsDbfs,
@@ -621,7 +653,8 @@ async function masterAndMergeChunks(
   chunkMeta: Array<{ text: string; pauseAfterMs?: number; speed?: number }>,
   outputFilePath: string,
   jobId: string,
-  workDir: string
+  workDir: string,
+  loudnessTarget: LoudnessTarget = "raw"
 ) {
   const workingPaths: string[] = [];
   for (const [index, srcPath] of rawChunkPaths.entries()) {
@@ -632,6 +665,7 @@ async function masterAndMergeChunks(
 
   const interChunkPauses = computeInterChunkPauses(chunkMeta);
 
+  const masteredDurations: number[] = [];
   for (const [index, chunkPath] of workingPaths.entries()) {
     await cleanChunkPcm24File(chunkPath);
     await trimSilenceEdges(chunkPath);
@@ -640,6 +674,7 @@ async function masterAndMergeChunks(
       await timeStretchPcm24WavFile(chunkPath, chunkSpeed);
     }
     await applyChunkEdgeFades(chunkPath, 15);
+    masteredDurations.push(pcm24DurationSeconds(await fs.readFile(chunkPath)));
   }
   const loudnessAdjustments = await matchPcm24ChunkLoudness(workingPaths);
   await appendGenerationLog("chunk_loudness_matched", {
@@ -649,7 +684,13 @@ async function masterAndMergeChunks(
 
   const tmpMasterPath = `${outputFilePath}.remerge.tmp`;
   await mergeWavFiles(workingPaths, tmpMasterPath, interChunkPauses);
-  await normalizeMasterPeak(tmpMasterPath);
+  const loudnessStats = await masterLoudnessPcm24File(tmpMasterPath, loudnessTarget);
+  await appendGenerationLog("master_loudness_applied", {
+    jobId,
+    target: loudnessTarget,
+    inputLufs: Number.isFinite(loudnessStats.inputLufs) ? loudnessStats.inputLufs.toFixed(2) : "n/a",
+    appliedGainDb: loudnessStats.appliedGainDb.toFixed(2),
+  });
   try {
     await fs.rename(tmpMasterPath, outputFilePath);
   } catch {
@@ -657,7 +698,7 @@ async function masterAndMergeChunks(
     await fs.rm(tmpMasterPath, { force: true }).catch(() => undefined);
   }
 
-  return { interChunkPauses, workingPaths };
+  return { interChunkPauses, workingPaths, masteredDurations };
 }
 
 // --- Checkpoint Storage Helpers ---
@@ -849,7 +890,16 @@ async function generateRemote(input: GenerateVoiceInput) {
       }
     }
 
+    const assertNotCancelled = () => {
+      if (input.abortSignal?.aborted) {
+        const err = new Error("Generation stopped by user.");
+        err.name = "GenerationCancelledError";
+        throw err;
+      }
+    };
+
     for (const [chunkIndex, chunk] of taggedChunks.entries()) {
+      assertNotCancelled();
       const checkpointFileName = `chunk-${String(chunkIndex).padStart(4, "0")}.wav`;
       const checkpointChunkPath = path.join(checkpointDir, checkpointFileName);
       const bundleTakeFileName = buildChunkTakeFilename(chunkIndex, 1);
@@ -958,6 +1008,7 @@ async function generateRemote(input: GenerateVoiceInput) {
       const produceTake = async (
         takeIndex: number
       ): Promise<{ converted: PcmWavConversionResult; medianF0Hz: number; seed: number }> => {
+        assertNotCancelled();
         const takeSeed = alternateTakeSeed(consistencySeed, takeIndex);
 
         if (useDirectApi) {
@@ -1147,7 +1198,20 @@ async function generateRemote(input: GenerateVoiceInput) {
       await mergeWavFiles([...checkpointChunkPaths], safeJoin(outputsDir, rawAudioFile), pauses);
     }
 
-    await masterAndMergeChunks(checkpointChunkPaths, taggedChunks, audioFilePath, input.jobId, workDir);
+    assertNotCancelled();
+    const loudnessTarget: LoudnessTarget = input.loudnessTarget ?? "youtube";
+    const mastered = await masterAndMergeChunks(
+      checkpointChunkPaths,
+      taggedChunks,
+      audioFilePath,
+      input.jobId,
+      workDir,
+      loudnessTarget
+    );
+    for (let i = 0; i < savedChunkEntries.length; i += 1) {
+      savedChunkEntries[i].masteredSeconds = Number((mastered.masteredDurations[i] ?? savedChunkEntries[i].seconds).toFixed(3));
+      savedChunkEntries[i].actualPauseAfterMs = mastered.interChunkPauses[i] ?? 0;
+    }
 
     try {
       const bundleDir = getJobChunksDir(input.jobId);
@@ -1405,7 +1469,18 @@ export async function regenerateSingleJobChunk(
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
     const masterPath = safeJoin(outputsDir, manifest.audioFile);
-    await masterAndMergeChunks(allChunkPaths, manifest.chunks, masterPath, jobId, workDir);
+    const mastered = await masterAndMergeChunks(
+      allChunkPaths,
+      manifest.chunks,
+      masterPath,
+      jobId,
+      workDir,
+      manifest.loudnessTarget ?? "raw"
+    );
+    for (let i = 0; i < manifest.chunks.length; i += 1) {
+      manifest.chunks[i].masteredSeconds = Number((mastered.masteredDurations[i] ?? manifest.chunks[i].seconds).toFixed(3));
+      manifest.chunks[i].actualPauseAfterMs = mastered.interChunkPauses[i] ?? 0;
+    }
   } finally {
     await fs.rm(workDir, { recursive: true, force: true });
   }
@@ -1460,7 +1535,18 @@ export async function switchJobChunkTake(
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
     const masterPath = safeJoin(outputsDir, manifest.audioFile);
-    await masterAndMergeChunks(allChunkPaths, manifest.chunks, masterPath, jobId, workDir);
+    const mastered = await masterAndMergeChunks(
+      allChunkPaths,
+      manifest.chunks,
+      masterPath,
+      jobId,
+      workDir,
+      manifest.loudnessTarget ?? "raw"
+    );
+    for (let i = 0; i < manifest.chunks.length; i += 1) {
+      manifest.chunks[i].masteredSeconds = Number((mastered.masteredDurations[i] ?? manifest.chunks[i].seconds).toFixed(3));
+      manifest.chunks[i].actualPauseAfterMs = mastered.interChunkPauses[i] ?? 0;
+    }
   } finally {
     await fs.rm(workDir, { recursive: true, force: true });
   }
@@ -1505,7 +1591,18 @@ export async function updateJobChunkSpeed(
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
     const masterPath = safeJoin(outputsDir, manifest.audioFile);
-    await masterAndMergeChunks(allChunkPaths, manifest.chunks, masterPath, jobId, workDir);
+    const mastered = await masterAndMergeChunks(
+      allChunkPaths,
+      manifest.chunks,
+      masterPath,
+      jobId,
+      workDir,
+      manifest.loudnessTarget ?? "raw"
+    );
+    for (let i = 0; i < manifest.chunks.length; i += 1) {
+      manifest.chunks[i].masteredSeconds = Number((mastered.masteredDurations[i] ?? manifest.chunks[i].seconds).toFixed(3));
+      manifest.chunks[i].actualPauseAfterMs = mastered.interChunkPauses[i] ?? 0;
+    }
   } finally {
     await fs.rm(workDir, { recursive: true, force: true });
   }

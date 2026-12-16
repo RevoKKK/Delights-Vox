@@ -3,7 +3,7 @@ import path from "node:path";
 import { clampChunkSpeed } from "../audio-utils";
 import { normalizeStyleIntensity, normalizeVoiceEmotion } from "../emotion-tags";
 import { dataDir, sanitizeFilename } from "../file-utils";
-import type { CloneMode, StyleIntensity, VoiceEmotion, VoiceVocalization } from "../types";
+import type { CloneMode, LoudnessTarget, StyleIntensity, VoiceEmotion, VoiceVocalization } from "../types";
 
 export const MAX_TAKES_PER_CHUNK = 5;
 
@@ -19,6 +19,8 @@ export interface ChunkTakeEntry {
   charsPerSecond: number;
   medianF0Hz: number;
   activeRmsDbfs: number;
+  clippedRatio?: number;
+  qaWarning?: string;
   createdAt: string;
 }
 
@@ -39,6 +41,10 @@ export interface SavedChunkEntry {
   charsPerSecond: number;
   medianF0Hz: number;
   activeRmsDbfs: number;
+  clippedRatio?: number;
+  qaWarning?: string;
+  masteredSeconds?: number;
+  actualPauseAfterMs?: number;
 }
 
 export interface JobChunkManifest {
@@ -53,6 +59,7 @@ export interface JobChunkManifest {
   speed: number;
   denoiseReference: boolean;
   normalizeText: boolean;
+  loudnessTarget?: LoudnessTarget;
   voiceDescription?: string;
   referenceFile?: string;
   referenceFilename?: string;

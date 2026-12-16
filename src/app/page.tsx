@@ -18,6 +18,7 @@ import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
 import type {
   BurmeseNormalizationResult,
   CloneMode,
+  LoudnessTarget,
   ProviderPreflightResult,
   ReferenceAudioPayload,
   ReferenceQualityReport,
@@ -28,6 +29,7 @@ import type {
 } from "@/lib/types";
 
 interface AudioResult {
+  jobId?: string;
   audioUrl: string;
   filename: string;
   provider: string;
@@ -64,6 +66,7 @@ interface VoiceSessionSettings {
   inferenceTimesteps?: number;
   denoiseReference?: boolean;
   normalizeText?: boolean;
+  loudnessTarget?: LoudnessTarget;
   referenceText?: string;
   referenceQualityReport?: ReferenceQualityReport;
   referenceAudio?: ReferenceAudioPayload;
@@ -122,7 +125,10 @@ export default function Home() {
   const [voiceDescription, setVoiceDescription] = useState("");
   const [denoiseReference, setDenoiseReference] = useState(false);
   const [normalizeText, setNormalizeText] = useState(true);
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTarget>("youtube");
   const [status, setStatus] = useState<StudioStatus>("idle");
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<{ completed: number; total: number; message: string } | undefined>();
   const [audioResult, setAudioResult] = useState<AudioResult | undefined>();
@@ -180,6 +186,7 @@ export default function Home() {
         }
         if (typeof saved.denoiseReference === "boolean") setDenoiseReference(saved.denoiseReference);
         if (typeof saved.normalizeText === "boolean") setNormalizeText(saved.normalizeText);
+        if (saved.loudnessTarget === "raw" || saved.loudnessTarget === "youtube" || saved.loudnessTarget === "podcast") setLoudnessTarget(saved.loudnessTarget);
         if (typeof saved.referenceText === "string") setReferenceText(saved.referenceText);
         if (saved.referenceQualityReport) setReferenceQualityReport(saved.referenceQualityReport);
         if (saved.referenceAudio) setReferenceAudio(saved.referenceAudio);
@@ -207,6 +214,7 @@ export default function Home() {
       inferenceTimesteps,
       denoiseReference,
       normalizeText,
+      loudnessTarget,
       referenceText,
       referenceQualityReport,
       audioResult
@@ -289,6 +297,7 @@ export default function Home() {
           activePollJobRef.current = null;
           const filename = job.audioFile || "";
           setAudioResult({
+            jobId: job.id || jobId,
             audioUrl: job.audioUrl,
             filename,
             provider: job.provider || provider,
@@ -609,6 +618,7 @@ export default function Home() {
           inferenceTimesteps,
           denoiseReference,
           normalizeText,
+          loudnessTarget,
           referenceAudio: voiceMode === "design" ? undefined : referenceAudio,
           referenceText,
           voiceDescription: voiceMode === "design" ? voiceDescription : undefined,
@@ -626,7 +636,14 @@ export default function Home() {
       }
 
       setStatus("generating");
-      await pollJobUntilDone(data.jobId as string);
+      setActiveJobId(data.jobId as string);
+      setCancelling(false);
+      try {
+        await pollJobUntilDone(data.jobId as string);
+      } finally {
+        setActiveJobId(null);
+        setCancelling(false);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Generation failed");
       setStatus("failed");
@@ -652,11 +669,23 @@ export default function Home() {
     inferenceTimesteps,
     denoiseReference,
     normalizeText,
+    loudnessTarget,
     referenceQualityReport,
     normalization?.normalizedScript,
     normalization?.lexiconRevision,
     pollJobUntilDone
   ]);
+
+  const handleCancelGeneration = useCallback(async () => {
+    const targetJobId = activeJobId || activePollJobRef.current;
+    if (!targetJobId || cancelling) return;
+    setCancelling(true);
+    try {
+      await fetch(`/api/history/${encodeURIComponent(targetJobId)}/cancel`, { method: "POST" });
+    } catch {
+      setCancelling(false);
+    }
+  }, [activeJobId, cancelling]);
 
   const isGenerating = status === "saving" || status === "generating";
   const isDesign = voiceMode === "design";
@@ -755,6 +784,8 @@ export default function Home() {
             onInferenceTimestepsChange={setInferenceTimesteps}
             denoiseReference={denoiseReference}
             normalizeText={normalizeText}
+            loudnessTarget={loudnessTarget}
+            onLoudnessTargetChange={setLoudnessTarget}
             referenceAudio={referenceAudio}
             referenceText={referenceText}
             referenceQualityReport={referenceQualityReport}
@@ -788,6 +819,8 @@ export default function Home() {
             completedChunks={progress?.completed}
             totalChunks={progress?.total}
             progressMessage={progress?.message}
+            onCancel={status === "generating" ? () => void handleCancelGeneration() : undefined}
+            cancelling={cancelling}
           />
           <AudioPreview result={audioResult} />
         </aside>

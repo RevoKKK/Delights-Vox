@@ -26,7 +26,6 @@ $SourcePng      = Join-Path $AssetsIconsDir "app-icon.png"
 $LegacySource   = Join-Path $RepoRoot "public\app-icon.png"
 $LogoPng        = Join-Path $AssetsIconsDir "delights-vox-logo.png"
 $IconPath       = Join-Path $AssetsIconsDir "delights-vox.ico"
-$LauncherVbs    = Join-Path $RepoRoot "Delights-Voice-Clone.vbs"
 
 New-Item -ItemType Directory -Force -Path $AssetsIconsDir | Out-Null
 
@@ -231,17 +230,10 @@ Write-Host "[OK] Saved app icon:    $IconPath" -ForegroundColor Green
 
 # 2. Create / update Desktop and Start Menu shortcuts pointing directly to Delights-Vox.exe
 $LauncherExe = Join-Path $RepoRoot "Delights-Vox.exe"
-$LegacyVbs   = Join-Path $RepoRoot "scripts\legacy\Delights-Voice-Clone.vbs"
 $useExe      = Test-Path $LauncherExe
 
 if (-not $useExe) {
-    if (Test-Path $LauncherVbs) {
-        $fallbackVbs = $LauncherVbs
-    } elseif (Test-Path $LegacyVbs) {
-        $fallbackVbs = $LegacyVbs
-    } else {
-        throw "Launcher not found at $LauncherExe"
-    }
+    throw "Launcher not found at $LauncherExe. Run scripts\build-exe-launchers.ps1 first."
 }
 
 $desktopDir   = [Environment]::GetFolderPath("Desktop")

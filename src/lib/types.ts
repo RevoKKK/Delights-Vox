@@ -5,6 +5,7 @@ export type { StyleIntensity, VoiceEmotion, VoiceVocalization };
 export type VoiceProvider = "voxcpm2";
 export type OutputFormat = "wav" | "mp3";
 export type CloneMode = "balanced" | "high_fidelity";
+export type LoudnessTarget = "raw" | "youtube" | "podcast";
 export type JobStatus = "generating" | "completed" | "failed";
 export type LanguageCode = "unknown" | "my" | "en" | "zh" | "ja" | "ko" | "yue" | "de" | "fr" | "ru" | "pt" | "es" | "it" | "mixed_supported";
 export type CapabilityLevel = "demo" | "baseline" | "production";
@@ -125,6 +126,7 @@ export interface GenerateVoiceRequest {
   voiceDescription?: string;
   denoiseReference?: boolean;
   normalizeText?: boolean;
+  loudnessTarget?: LoudnessTarget;
   referenceAudio?: ReferenceAudioPayload;
   referenceText?: string;
   voiceProfileId?: string;
@@ -138,6 +140,7 @@ export interface GenerateVoiceInput extends GenerateVoiceRequest {
   jobId: string;
   scriptId: string;
   onProgress?: (progress: GenerationProgress) => Promise<void>;
+  abortSignal?: AbortSignal;
 }
 
 export interface GenerationProgress {

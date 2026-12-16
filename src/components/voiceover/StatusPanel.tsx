@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Loader2, Radio, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, Radio, Square, XCircle } from "lucide-react";
 
 export type StudioStatus = "idle" | "saving" | "generating" | "completed" | "failed";
 
@@ -10,6 +10,8 @@ interface StatusPanelProps {
   completedChunks?: number;
   totalChunks?: number;
   progressMessage?: string;
+  onCancel?: () => void;
+  cancelling?: boolean;
 }
 
 const labels: Record<StudioStatus, string> = {
@@ -20,7 +22,7 @@ const labels: Record<StudioStatus, string> = {
   failed: "Failed"
 };
 
-export function StatusPanel({ status, error, completedChunks, totalChunks, progressMessage }: StatusPanelProps) {
+export function StatusPanel({ status, error, completedChunks, totalChunks, progressMessage, onCancel, cancelling }: StatusPanelProps) {
   const Icon =
     status === "completed" ? CheckCircle2 : status === "failed" ? XCircle : status === "idle" ? Radio : Loader2;
   const total = totalChunks ?? 0;
@@ -60,6 +62,22 @@ export function StatusPanel({ status, error, completedChunks, totalChunks, progr
       </p>
       {showProgress && (
         <ChunkProgress completed={completed} total={total} percent={percent} failed={status === "failed"} />
+      )}
+      {status === "generating" && onCancel && (
+        <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-studio-border/60 pt-3">
+          <span className="text-[11px] text-studio-muted">
+            Completed segments are auto-cached so you can resume later.
+          </span>
+          <button
+            type="button"
+            disabled={cancelling}
+            onClick={onCancel}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-500 hover:text-white disabled:opacity-50 dark:text-red-300"
+          >
+            <Square size={11} fill="currentColor" />
+            {cancelling ? "Stopping..." : "Stop"}
+          </button>
+        </div>
       )}
     </section>
   );

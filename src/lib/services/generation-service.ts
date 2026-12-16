@@ -29,14 +29,26 @@ export interface GenerationStarted {
 
 const globalGenerationState = globalThis as typeof globalThis & {
   __delightsActiveGenerationJobs?: Set<string>;
+  __delightsActiveJobControllers?: Map<string, AbortController>;
 };
 
 const activeGenerationJobs =
   globalGenerationState.__delightsActiveGenerationJobs ??
   (globalGenerationState.__delightsActiveGenerationJobs = new Set<string>());
 
+const activeJobControllers =
+  globalGenerationState.__delightsActiveJobControllers ??
+  (globalGenerationState.__delightsActiveJobControllers = new Map<string, AbortController>());
+
 export function isGenerationJobActive(jobId: string): boolean {
   return activeGenerationJobs.has(jobId);
+}
+
+export function cancelGenerationJob(jobId: string): boolean {
+  const controller = activeJobControllers.get(jobId);
+  if (!controller) return false;
+  controller.abort();
+  return true;
 }
 
 function providerErrorMessage(error: unknown) {
@@ -61,6 +73,8 @@ type GenerationContext = {
 
 async function runGeneration({ baseJob, effectiveInput, scriptId, title }: GenerationContext) {
   let lastProgress: { completedChunks: number; totalChunks: number; progressMessage?: string } | undefined;
+  const controller = new AbortController();
+  activeJobControllers.set(baseJob.id, controller);
 
   try {
     const provider = getProvider(effectiveInput.provider);
@@ -69,6 +83,7 @@ async function runGeneration({ baseJob, effectiveInput, scriptId, title }: Gener
       jobId: baseJob.id,
       scriptId,
       title,
+      abortSignal: controller.signal,
       onProgress: async (progress) => {
         lastProgress = {
           completedChunks: progress.completedChunks,
@@ -97,16 +112,26 @@ async function runGeneration({ baseJob, effectiveInput, scriptId, title }: Gener
       content: formatJobContent(provider.name, audio)
     });
   } catch (error) {
+    const wasCancelled =
+      controller.signal.aborted ||
+      (error instanceof Error && error.name === "GenerationCancelledError");
     await saveJob({
       ...baseJob,
       status: "failed",
       completedChunks: lastProgress?.completedChunks,
       totalChunks: lastProgress?.totalChunks,
-      progressMessage: lastProgress?.progressMessage,
-      error: providerErrorMessage(error),
-      content: "Generation failed before audio output was created."
+      progressMessage: wasCancelled
+        ? "Stopped cleanly. Completed segments are cached for resume."
+        : lastProgress?.progressMessage,
+      error: wasCancelled
+        ? "Stopped by user. Completed segments are saved — click Generate again with the same script to resume."
+        : providerErrorMessage(error),
+      content: wasCancelled
+        ? "Generation stopped by user. Completed segments remain cached for checkpoint resume."
+        : "Generation failed before audio output was created."
     }).catch(() => undefined);
   } finally {
+    activeJobControllers.delete(baseJob.id);
     activeGenerationJobs.delete(baseJob.id);
   }
 }

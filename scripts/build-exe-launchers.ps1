@@ -9,7 +9,6 @@ $MainCs      = Join-Path $LauncherDir "DelightsLauncher.cs"
 $VersionCs   = Join-Path $LauncherDir "AssemblyVersion.generated.cs"
 $PkgJsonPath = Join-Path $RepoRoot "package.json"
 $OutMainExe  = Join-Path $RepoRoot "Delights-Vox.exe"
-$OldMainExe  = Join-Path $RepoRoot "Delights-Voice-Clone.exe"
 
 $CoreDll     = Join-Path $WebViewDir "Microsoft.Web.WebView2.Core.dll"
 $WinFormsDll = Join-Path $WebViewDir "Microsoft.Web.WebView2.WinForms.dll"
@@ -108,9 +107,6 @@ finally {
     }
 }
 
-if (Test-Path $OldMainExe) {
-    Remove-Item $OldMainExe -Force -ErrorAction SilentlyContinue
-}
 
 Write-Host ""
 Write-Host "[OK] Built native app: $OutMainExe (v$appVersion)" -ForegroundColor Green

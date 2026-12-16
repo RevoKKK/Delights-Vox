@@ -12,8 +12,7 @@ import {
   Star,
   Trash2,
   Volume2,
-  X
-} from "lucide-react";
+  X, FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ChunkEditorModal } from "@/components/history/ChunkEditorModal";
 import type { ListeningReview } from "@/lib/types";
@@ -50,7 +49,7 @@ function formatTime(seconds: number) {
   return `${minutes}:${remainder}`;
 }
 
-function HistoryAudioPlayer({ filename, version }: { filename: string; version?: number }) {
+function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; version?: number; jobId?: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -105,6 +104,16 @@ function HistoryAudioPlayer({ filename, version }: { filename: string; version?:
     const link = document.createElement("a");
     link.href = audioUrl;
     link.download = filename || "delights-vox.wav";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function handleDownloadSrt() {
+    if (!jobId) return;
+    const link = document.createElement("a");
+    link.href = `/api/history/${encodeURIComponent(jobId)}/srt`;
+    link.download = `${(filename || "delights-vox").replace(/\.[^.]+$/, "")}.srt`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -203,6 +212,17 @@ function HistoryAudioPlayer({ filename, version }: { filename: string; version?:
               <Download size={13} />
               Download
             </button>
+            {jobId && (
+              <button
+                type="button"
+                onClick={handleDownloadSrt}
+                className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                title="Download synced SRT subtitles"
+              >
+                <FileText size={13} />
+                SRT
+              </button>
+            )}
             <button
               type="button"
               onClick={handleOpen}
@@ -359,7 +379,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
             {job.audioFile && (
               <div className="flex flex-col gap-2">
                 {job.rawAudioFile && <p className="text-xs font-medium text-studio-muted">Mastered</p>}
-                <HistoryAudioPlayer filename={job.audioFile} version={jobAudioVersions[job.id]} />
+                <HistoryAudioPlayer filename={job.audioFile} version={jobAudioVersions[job.id]} jobId={job.id} />
                 {job.rawAudioFile && (
                   <>
                     <p className="text-xs font-medium text-studio-muted">Raw (un-mastered) — A/B</p>

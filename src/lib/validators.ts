@@ -50,6 +50,7 @@ export const generateRequestSchema = z
     inferenceTimesteps: z.number().int().min(4, "Timesteps must be at least 4").max(50, "Timesteps must be at most 50").optional(),
     denoiseReference: z.boolean().optional(),
     normalizeText: z.boolean().optional(),
+    loudnessTarget: z.enum(["raw", "youtube", "podcast"]).optional(),
     referenceAudio: referenceAudioSchema.optional(),
     referenceText: z.string().trim().max(2000, "Reference transcript must be 2000 characters or fewer").optional().or(z.literal("")),
     voiceDescription: z.string().trim().max(500, "Voice description must be 500 characters or fewer").optional().or(z.literal("")),

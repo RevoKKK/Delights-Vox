@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { once } from "node:events";
 import decodeMp3 from "@audio/decode-mp3";
-import type { OutputFormat } from "./types";
+import type { LoudnessTarget, OutputFormat } from "./types";
 
 const PCM_AUDIO_FORMAT = 1;
 const MASTER_SAMPLE_RATE = 48_000;
@@ -863,6 +863,294 @@ export async function normalizeMasterPeak(filePath: string) {
     await handle.write(data, 0, wav.dataSize, wav.dataStart);
   } finally {
     await handle.close();
+  }
+}
+
+
+export interface MasterLoudnessResult {
+  target: LoudnessTarget;
+  inputLufs: number;
+  appliedGainDb: number;
+}
+
+function measureIntegratedLufs48k(samples: Float64Array, sampleRate: number): number {
+  const n = samples.length;
+  if (n === 0) return -Infinity;
+
+  // ITU-R BS.1770-4 K-weighting biquads (exact at 48 kHz master sample rate)
+  const k = new Float64Array(n);
+  if (sampleRate === 48_000) {
+    // Stage 1: +4 dB high-shelf pre-filter
+    const b0 = 1.53512485958697;
+    const b1 = -2.69169618940638;
+    const b2 = 1.19839281085285;
+    const a1 = -1.69065929318241;
+    const a2 = 0.73248077421585;
+    let z1 = 0;
+    let z2 = 0;
+    for (let i = 0; i < n; i += 1) {
+      const x = samples[i];
+      const y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      k[i] = y;
+    }
+
+    // Stage 2: RLB high-pass filter (~38 Hz)
+    const hb0 = 1.0;
+    const hb1 = -2.0;
+    const hb2 = 1.0;
+    const ha1 = -1.99004745483398;
+    const ha2 = 0.99007225036621;
+    z1 = 0;
+    z2 = 0;
+    for (let i = 0; i < n; i += 1) {
+      const x = k[i];
+      const y = hb0 * x + z1;
+      z1 = hb1 * x - ha1 * y + z2;
+      z2 = hb2 * x - ha2 * y;
+      k[i] = y;
+    }
+  } else {
+    k.set(samples);
+  }
+
+  const blockSamples = Math.round(sampleRate * 0.4);
+  const hopSamples = Math.max(1, Math.round(sampleRate * 0.1));
+  if (n < blockSamples) {
+    let sq = 0;
+    for (let i = 0; i < n; i += 1) sq += k[i] * k[i];
+    const meanSq = sq / n;
+    return meanSq > 0 ? -0.691 + 10 * Math.log10(meanSq) : -Infinity;
+  }
+
+  const blockEnergies: number[] = [];
+  for (let start = 0; start + blockSamples <= n; start += hopSamples) {
+    let sq = 0;
+    for (let i = start; i < start + blockSamples; i += 1) {
+      const s = k[i];
+      sq += s * s;
+    }
+    const meanSq = sq / blockSamples;
+    const loudness = meanSq > 0 ? -0.691 + 10 * Math.log10(meanSq) : -Infinity;
+    if (loudness > -70) {
+      blockEnergies.push(meanSq);
+    }
+  }
+
+  if (blockEnergies.length === 0) return -Infinity;
+  const avgEnergy = blockEnergies.reduce((acc, v) => acc + v, 0) / blockEnergies.length;
+  const relativeGate = -0.691 + 10 * Math.log10(avgEnergy) - 10;
+
+  let gatedSum = 0;
+  let gatedCount = 0;
+  for (const energy of blockEnergies) {
+    if (-0.691 + 10 * Math.log10(energy) > relativeGate) {
+      gatedSum += energy;
+      gatedCount += 1;
+    }
+  }
+
+  if (gatedCount === 0) return -Infinity;
+  return -0.691 + 10 * Math.log10(gatedSum / gatedCount);
+}
+
+export async function masterLoudnessPcm24File(
+  filePath: string,
+  target: LoudnessTarget = "raw"
+): Promise<MasterLoudnessResult> {
+  if (target === "raw") {
+    await normalizeMasterPeak(filePath);
+    return { target, inputLufs: -Infinity, appliedGainDb: 0 };
+  }
+
+  const targetLufs = target === "youtube" ? -14 : -16;
+  const wav = await parsePcmWavFile(filePath);
+  const bytesPerSample = wav.bitsPerSample / 8;
+  if (bytesPerSample !== 3 || wav.dataSize === 0 || wav.dataSize > MASTER_MAX_DATA_BYTES) {
+    return { target, inputLufs: -Infinity, appliedGainDb: 0 };
+  }
+
+  const handle = await fs.open(filePath, "r+");
+  try {
+    const data = Buffer.alloc(wav.dataSize);
+    const { bytesRead } = await handle.read(data, 0, wav.dataSize, wav.dataStart);
+    if (bytesRead !== wav.dataSize) {
+      return { target, inputLufs: -Infinity, appliedGainDb: 0 };
+    }
+
+    const sampleCount = Math.floor(wav.dataSize / bytesPerSample);
+    if (sampleCount === 0) return { target, inputLufs: -Infinity, appliedGainDb: 0 };
+
+    const samples = new Float64Array(sampleCount);
+    for (let i = 0; i < sampleCount; i += 1) {
+      samples[i] = data.readIntLE(i * bytesPerSample, bytesPerSample) / INT24_MAX;
+    }
+
+    const inputLufs = measureIntegratedLufs48k(samples, wav.sampleRate);
+    if (!Number.isFinite(inputLufs)) {
+      await normalizeMasterPeak(filePath);
+      return { target, inputLufs: -Infinity, appliedGainDb: 0 };
+    }
+
+    const appliedGainDb = Math.max(-12, Math.min(14, targetLufs - inputLufs));
+    const gain = Math.pow(10, appliedGainDb / 20);
+    const ceiling = Math.pow(10, -1.0 / 20);
+    const knee = Math.pow(10, -2.5 / 20);
+    const headroom = ceiling - knee;
+    const fadeSamples = Math.min(
+      Math.floor(sampleCount / 2),
+      Math.round((wav.sampleRate * MASTER_FADE_MILLISECONDS) / 1000)
+    );
+
+    for (let i = 0; i < sampleCount; i += 1) {
+      let val = samples[i] * gain;
+      const absVal = Math.abs(val);
+      if (absVal > knee) {
+        const limited = knee + headroom * Math.tanh((absVal - knee) / headroom);
+        val = val < 0 ? -limited : limited;
+      }
+      if (fadeSamples > 0) {
+        if (i < fadeSamples) val *= (i + 1) / fadeSamples;
+        else if (i >= sampleCount - fadeSamples) val *= (sampleCount - i) / fadeSamples;
+      }
+      const clamped = Math.max(INT24_MIN, Math.min(INT24_MAX, Math.round(val * INT24_MAX)));
+      data.writeIntLE(clamped, i * bytesPerSample, bytesPerSample);
+    }
+
+    await handle.write(data, 0, wav.dataSize, wav.dataStart);
+    return { target, inputLufs, appliedGainDb };
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function preprocessReferenceAudioBuffer(
+  bytes: Buffer
+): Promise<{ wav: Buffer; cleaned: boolean }> {
+  try {
+    const converted = await convertRemoteAudioToPcm24Wav(bytes);
+    const wav = parsePcmWavBuffer(converted.wav);
+    const sampleCount = Math.floor(wav.data.length / 3);
+    if (sampleCount < Math.round(wav.sampleRate * 0.25)) {
+      return { wav: bytes, cleaned: false };
+    }
+
+    const samples = new Float64Array(sampleCount);
+    let sum = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const s = wav.data.readIntLE(i * 3, 3) / INT24_MAX;
+      samples[i] = s;
+      sum += s;
+    }
+    const mean = sum / sampleCount;
+
+    // 2nd-order Butterworth 80 Hz HPF
+    const omega = (2 * Math.PI * 80) / wav.sampleRate;
+    const cosW = Math.cos(omega);
+    const sinW = Math.sin(omega);
+    const alpha = sinW / (2 * Math.SQRT1_2);
+    const a0 = 1 + alpha;
+    const b0 = ((1 + cosW) / 2) / a0;
+    const b1 = -(1 + cosW) / a0;
+    const b2 = ((1 + cosW) / 2) / a0;
+    const a1 = (-2 * cosW) / a0;
+    const a2 = (1 - alpha) / a0;
+
+    let z1 = 0;
+    let z2 = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const x = samples[i] - mean;
+      const y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      samples[i] = y;
+    }
+
+    // 10ms RMS edge trim with 80ms guard
+    const win = Math.max(1, Math.round((wav.sampleRate * 10) / 1000));
+    const frameCount = Math.ceil(sampleCount / win);
+    const frameRms = new Float64Array(frameCount);
+    let peakRms = 0;
+    for (let f = 0; f < frameCount; f += 1) {
+      const s0 = f * win;
+      const s1 = Math.min(sampleCount, s0 + win);
+      let sq = 0;
+      for (let i = s0; i < s1; i += 1) sq += samples[i] * samples[i];
+      const rms = Math.sqrt(sq / Math.max(1, s1 - s0));
+      frameRms[f] = rms;
+      if (rms > peakRms) peakRms = rms;
+    }
+
+    let start = 0;
+    let end = sampleCount;
+    if (peakRms > 0) {
+      const thresh = Math.max(peakRms * 0.035, Math.pow(10, -48 / 20));
+      let first = 0;
+      while (first < frameCount && frameRms[first] < thresh) first += 1;
+      let last = frameCount - 1;
+      while (last > first && frameRms[last] < thresh) last -= 1;
+      if (first < last) {
+        const guard = Math.round(wav.sampleRate * 0.08);
+        const candStart = Math.max(0, first * win - guard);
+        const candEnd = Math.min(sampleCount, (last + 1) * win + guard);
+        if (candEnd - candStart >= Math.round(wav.sampleRate * 1.5)) {
+          start = candStart;
+          end = candEnd;
+        }
+      }
+    }
+
+    const trimmed = samples.subarray(start, end);
+    const trimmedLen = trimmed.length;
+    const fade = Math.min(Math.round(wav.sampleRate * 0.01), Math.floor(trimmedLen / 8));
+    if (fade > 1) {
+      for (let i = 0; i < fade; i += 1) {
+        const ramp = 0.5 * (1 - Math.cos((Math.PI * i) / fade));
+        trimmed[i] *= ramp;
+        trimmed[trimmedLen - 1 - i] *= ramp;
+      }
+    }
+
+    let peak = 0;
+    for (let i = 0; i < trimmedLen; i += 1) {
+      const a = Math.abs(trimmed[i]);
+      if (a > peak) peak = a;
+    }
+
+    let gain = 1;
+    if (peak > 1e-6) {
+      const activeThresh = Math.max(peak * 0.03, Math.pow(10, -50 / 20));
+      let sq = 0;
+      let activeCount = 0;
+      for (let i = 0; i < trimmedLen; i += 1) {
+        if (Math.abs(trimmed[i]) >= activeThresh) {
+          sq += trimmed[i] * trimmed[i];
+          activeCount += 1;
+        }
+      }
+      const activeRms = activeCount > 0 ? Math.sqrt(sq / activeCount) : 0;
+      if (activeRms > 1e-6) {
+        const targetRms = Math.pow(10, -18 / 20);
+        const reqGain = targetRms / activeRms;
+        const maxGain = Math.pow(10, 12 / 20);
+        const minGain = Math.pow(10, -12 / 20);
+        const peakCap = Math.pow(10, -1.5 / 20) / peak;
+        gain = Math.min(Math.max(reqGain, minGain), maxGain, peakCap);
+      }
+    }
+
+    const pcmOut = Buffer.alloc(trimmedLen * 3);
+    for (let i = 0; i < trimmedLen; i += 1) {
+      const v = Math.max(-1, Math.min(1, trimmed[i] * gain));
+      const intVal = Math.max(INT24_MIN, Math.min(INT24_MAX, Math.round(v * INT24_MAX)));
+      pcmOut.writeIntLE(intVal, i * 3, 3);
+    }
+
+    const header = createPcmWavHeader(wav, pcmOut.length);
+    return { wav: Buffer.concat([header, pcmOut]), cleaned: true };
+  } catch {
+    return { wav: bytes, cleaned: false };
   }
 }
 
