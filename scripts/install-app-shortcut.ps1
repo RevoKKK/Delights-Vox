@@ -17,7 +17,7 @@ public static class ShellIconRefresh {
     }
 } catch {}
 
-$AppName        = "Delights Voice Clone"
+$AppName        = "Delights Vox"
 $AppVersion     = "v1.0.0"
 $ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot       = Split-Path -Parent $ScriptDir
@@ -229,8 +229,8 @@ try {
 Write-Host "[OK] Saved splash logo: $LogoPng" -ForegroundColor Green
 Write-Host "[OK] Saved app icon:    $IconPath" -ForegroundColor Green
 
-# 2. Create / update Desktop and Start Menu shortcuts pointing directly to Delights-Voice-Clone.exe
-$LauncherExe = Join-Path $RepoRoot "Delights-Voice-Clone.exe"
+# 2. Create / update Desktop and Start Menu shortcuts pointing directly to Delights-Vox.exe
+$LauncherExe = Join-Path $RepoRoot "Delights-Vox.exe"
 $LegacyVbs   = Join-Path $RepoRoot "scripts\legacy\Delights-Voice-Clone.vbs"
 $useExe      = Test-Path $LauncherExe
 

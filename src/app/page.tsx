@@ -666,7 +666,7 @@ export default function Home() {
       : "Describe the voice to design (e.g. a calm young man, warm tone)."
     : referenceAudioError ||
       (!referenceAudio && !selectedProfileId
-        ? "Delights Voice Clone requires reference audio for voice cloning."
+        ? "Delights Vox requires reference audio for voice cloning."
         : referenceAudio?.durationSeconds && referenceAudio.durationSeconds < 3
           ? "Reference audio is too short. Use at least 3 seconds, ideally 6-15 seconds."
           : referenceAudio?.durationSeconds && referenceAudio.durationSeconds > 50
@@ -694,7 +694,7 @@ export default function Home() {
     (!engineReady
       ? isOnlineBackend
         ? "Connect a reachable Hugging Face VoxCPM2 Space before generating audio."
-        : "Start the local Delights Voice engine before generating audio."
+        : "Start the local Delights Vox engine before generating audio."
       : "") ||
     referenceRequirementError ||
     (referenceQualityReport?.status === "block" ? "Reference audio quality is blocked. Upload a cleaner voice sample." : "") ||
@@ -715,7 +715,7 @@ export default function Home() {
   return (
     <StudioPageShell
       activeTab="voiceover"
-      badge="Delights Voice Clone"
+      badge="Delights Vox"
       title="Voice Over"
       description="Paste your Burmese script, add a clean voice sample, generate audio locally or online, and refine any segment in History."
     >

@@ -5,7 +5,7 @@ import { StudioAppFrame } from "@/components/layout/StudioPageShell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Delights Voice Clone",
+  title: "Delights Vox",
   description: "Local-first Burmese and English voice cloning studio"
 };
 

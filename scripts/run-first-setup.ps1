@@ -7,9 +7,9 @@
 
 $ErrorActionPreference = "Stop"
 $Host.UI.RawUI.WindowTitle = if ($Mode -eq "Rebuild") {
-    "Delights Voice Clone - Updating Studio Build"
+    "Delights Vox - Updating Studio Build"
 } else {
-    "Delights Voice Clone - First-Time Setup"
+    "Delights Vox - First-Time Setup"
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -51,7 +51,7 @@ function Stop-NextServerOnly {
 
 try {
     if ($Mode -eq "Rebuild") {
-        Write-Step "Code Changes Detected - Rebuilding Delights Voice Clone"
+        Write-Step "Code Changes Detected - Rebuilding Delights Vox"
         Stop-NextServerOnly
 
         if ($NeedsInstall) {
@@ -69,7 +69,7 @@ try {
         }
 
         Write-Host ""
-        Write-Host "  [DONE] Build updated! Launching Delights Voice Clone..." -ForegroundColor Green
+        Write-Host "  [DONE] Build updated! Launching Delights Vox..." -ForegroundColor Green
         Start-Sleep -Milliseconds 1000
         exit 0
     }
@@ -99,7 +99,7 @@ try {
             if ($nodeMajor -lt 20) {
                 Write-Host "  Could not install Node.js automatically. Opening nodejs.org..." -ForegroundColor Yellow
                 Start-Process "https://nodejs.org/"
-                throw "Please install Node.js 20 LTS, then run Delights-Voice-Clone.exe again."
+                throw "Please install Node.js 20 LTS, then run Delights-Vox.exe again."
             }
         }
         Write-Host "  [OK] Node.js $(& node -v) detected." -ForegroundColor Green
@@ -110,7 +110,7 @@ try {
             throw "npm install failed with exit code $LASTEXITCODE."
         }
 
-        Write-Step "Building Delights Voice Clone Studio (npm run build)"
+        Write-Step "Building Delights Vox Studio (npm run build)"
         & npm run build
         if ($LASTEXITCODE -ne 0) {
             throw "npm run build failed with exit code $LASTEXITCODE."
@@ -126,7 +126,7 @@ try {
     }
 
     Write-Host ""
-    Write-Host "  [DONE] Setup completed! Launching Delights Voice Clone..." -ForegroundColor Green
+    Write-Host "  [DONE] Setup completed! Launching Delights Vox..." -ForegroundColor Green
     Start-Sleep -Milliseconds 1500
     exit 0
 } catch {

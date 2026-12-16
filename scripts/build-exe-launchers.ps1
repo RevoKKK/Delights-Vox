@@ -6,11 +6,26 @@ $LauncherDir = Join-Path $ScriptDir "launcher"
 $WebViewDir  = Join-Path $LauncherDir "webview2"
 $IconPath    = Join-Path $RepoRoot "public\assets\icons\delights-voice.ico"
 $MainCs      = Join-Path $LauncherDir "DelightsLauncher.cs"
-$OutMainExe  = Join-Path $RepoRoot "Delights-Voice-Clone.exe"
+$VersionCs   = Join-Path $LauncherDir "AssemblyVersion.generated.cs"
+$PkgJsonPath = Join-Path $RepoRoot "package.json"
+$OutMainExe  = Join-Path $RepoRoot "Delights-Vox.exe"
+$OldMainExe  = Join-Path $RepoRoot "Delights-Voice-Clone.exe"
 
 $CoreDll     = Join-Path $WebViewDir "Microsoft.Web.WebView2.Core.dll"
 $WinFormsDll = Join-Path $WebViewDir "Microsoft.Web.WebView2.WinForms.dll"
 $LoaderDll   = Join-Path $WebViewDir "WebView2Loader.dll"
+
+# 1. Read app version from package.json so .exe version always matches app version
+$appVersion = "1.0.0"
+if (Test-Path $PkgJsonPath) {
+    $pkg = Get-Content -Raw -Path $PkgJsonPath | ConvertFrom-Json
+    if ($pkg.version) {
+        $appVersion = ([string]$pkg.version).Trim()
+    }
+}
+$verParts = ($appVersion -replace '[^0-9.]', '').Split('.') | Where-Object { $_ -ne '' }
+while ($verParts.Count -lt 4) { $verParts += '0' }
+$win32Version = ($verParts[0..3] -join '.')
 
 if (-not (Test-Path $IconPath)) {
     $shortcutScript = Join-Path $ScriptDir "install-app-shortcut.ps1"
@@ -52,29 +67,50 @@ if (-not (Test-Path $cscPath)) {
     throw "64-bit Windows C# compiler (csc.exe) not found at $cscPath"
 }
 
-$mainArgs = @(
-    "/nologo",
-    "/target:winexe",
-    "/platform:x64",
-    "/optimize+",
-    "/r:System.dll",
-    "/r:System.Core.dll",
-    "/r:System.Drawing.dll",
-    "/r:System.Windows.Forms.dll",
-    "/r:`"$CoreDll`"",
-    "/r:`"$WinFormsDll`"",
-    "/out:`"$OutMainExe`""
-)
-if (Test-Path $IconPath) {
-    $mainArgs += "/win32icon:`"$IconPath`""
-}
-$mainArgs += "`"$MainCs`""
+$versionSource = @"
+using System.Reflection;
 
-Write-Host "Compiling native WebView2 Delights-Voice-Clone.exe..." -ForegroundColor Cyan
-& $cscPath @mainArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to compile Delights-Voice-Clone.exe"
+[assembly: AssemblyVersion("$win32Version")]
+[assembly: AssemblyFileVersion("$win32Version")]
+[assembly: AssemblyInformationalVersion("$appVersion")]
+"@
+[System.IO.File]::WriteAllText($VersionCs, $versionSource, (New-Object System.Text.UTF8Encoding($false)))
+
+try {
+    $mainArgs = @(
+        "/nologo",
+        "/target:winexe",
+        "/platform:x64",
+        "/optimize+",
+        "/r:System.dll",
+        "/r:System.Core.dll",
+        "/r:System.Drawing.dll",
+        "/r:System.Windows.Forms.dll",
+        "/r:`"$CoreDll`"",
+        "/r:`"$WinFormsDll`"",
+        "/out:`"$OutMainExe`""
+    )
+    if (Test-Path $IconPath) {
+        $mainArgs += "/win32icon:`"$IconPath`""
+    }
+    $mainArgs += "`"$MainCs`""
+    $mainArgs += "`"$VersionCs`""
+
+    Write-Host "Compiling native WebView2 Delights-Vox.exe (v$appVersion / $win32Version)..." -ForegroundColor Cyan
+    & $cscPath @mainArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to compile Delights-Vox.exe"
+    }
+}
+finally {
+    if (Test-Path $VersionCs) {
+        Remove-Item $VersionCs -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if (Test-Path $OldMainExe) {
+    Remove-Item $OldMainExe -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
-Write-Host "[OK] Built native app: $OutMainExe" -ForegroundColor Green
+Write-Host "[OK] Built native app: $OutMainExe (v$appVersion)" -ForegroundColor Green

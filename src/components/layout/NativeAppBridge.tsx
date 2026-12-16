@@ -136,7 +136,7 @@ export function NativeAppBridge() {
           </div>
           <div className="min-w-0 flex-1">
             <h2 id="native-exit-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Exit Delights Voice Clone?
+              Exit Delights Vox?
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
               {isClosing

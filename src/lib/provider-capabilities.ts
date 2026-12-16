@@ -42,7 +42,7 @@ export const providerCapabilities: Record<VoiceProvider, ProviderCapability> = {
     canCloneVoice: true,
     limitations: [
       "Direct VoxCPM2 engine access for supported multilingual scripts.",
-      "Runs the OpenBMB VoxCPM2 model through Delights Voice Clone's managed local server.",
+      "Runs the OpenBMB VoxCPM2 model through Delights Vox's managed local server.",
       "Highest-fidelity cloning needs clean reference audio and stable Burmese text."
     ],
     recommendation: "This is the strongest current candidate for Burmese cloning. Send Burmese text and clean reference audio."

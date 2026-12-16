@@ -190,7 +190,7 @@ function Try-WingetInstall($PackageId, $DisplayName) {
 }
 
 Write-Host ""
-Write-Host "  Delights Voice Clone - Smart Local Setup" -ForegroundColor Green
+Write-Host "  Delights Vox - Smart Local Setup" -ForegroundColor Green
 Write-Host "  Repository: $RepoRoot" -ForegroundColor DarkGray
 
 # ------------------------------------------------------------------
@@ -365,7 +365,7 @@ try {
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Setup Complete! Delights Voice Clone is ready." -ForegroundColor Green
+Write-Host "  Setup Complete! Delights Vox is ready." -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  PyTorch : $verifyOut" -ForegroundColor White
 Write-Host "  Launch  : Double-click Delights-Voice-Clone.vbs" -ForegroundColor Cyan

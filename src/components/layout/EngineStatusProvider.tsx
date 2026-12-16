@@ -281,7 +281,7 @@ export function EngineStatusProvider({ children }: { children: ReactNode }) {
         ok: false,
         status: "unavailable",
         backend: activeModeRef.current === "online" ? "huggingface-space" : "local",
-        message: "Could not reach the Delights Voice server health route.",
+        message: "Could not reach the Delights Vox server health route.",
         checkedAt: new Date().toISOString()
       });
       setEngineStatus({
@@ -409,7 +409,7 @@ export function EngineStatusProvider({ children }: { children: ReactNode }) {
       if (!response.ok) {
         setLocalStatus((prev) => ({ ...prev, running: false, reachable: false }));
         await refreshEngine(false);
-        return { ok: false, message: data.error || "Could not start the local Delights Voice server." };
+        return { ok: false, message: data.error || "Could not start the local Delights Vox server." };
       }
 
       // Switch active endpoint to Local GPU only once Start succeeds (never before)
@@ -425,13 +425,13 @@ export function EngineStatusProvider({ children }: { children: ReactNode }) {
         ok: true,
         message:
           data.alreadyRunning && !data.loading
-            ? "Local Delights Voice engine is connected."
+            ? "Local Delights Vox engine is connected."
             : "Loading local VoxCPM2 model into GPU. First load can take a moment."
       };
     } catch {
       setLocalStatus((prev) => ({ ...prev, running: false, reachable: false }));
       await refreshEngine(false);
-      return { ok: false, message: "Could not start the local Delights Voice server." };
+      return { ok: false, message: "Could not start the local Delights Vox server." };
     } finally {
       setStartingLocal(false);
     }
@@ -466,7 +466,7 @@ export function EngineStatusProvider({ children }: { children: ReactNode }) {
     try {
       await fetch("/api/voxcpm-local", { method: "DELETE" });
       await refreshEngine(false);
-      return { ok: true, message: "Local Delights Voice server stopped and GPU VRAM released." };
+      return { ok: true, message: "Local Delights Vox server stopped and GPU VRAM released." };
     } catch {
       await refreshEngine(false);
       return { ok: false, message: "Could not confirm local server stop. Click Refresh to verify." };

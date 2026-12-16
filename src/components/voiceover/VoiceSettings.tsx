@@ -253,7 +253,7 @@ export function VoiceSettings({
                 title={
                   canDesign
                     ? ""
-                    : "Voice Design needs the local Delights Voice server (no reference audio required)."
+                    : "Voice Design needs the local Delights Vox server (no reference audio required)."
                 }
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   voiceMode === "design"
@@ -266,7 +266,7 @@ export function VoiceSettings({
             </div>
             {!canDesign && voiceMode === "design" && (
               <p className="text-xs text-amber-700 dark:text-amber-300">
-                Voice Design needs the local Delights Voice server. Switch to Clone, or start the local server.
+                Voice Design needs the local Delights Vox server. Switch to Clone, or start the local server.
               </p>
             )}
             {!canDesign && voiceMode !== "design" && (
@@ -334,7 +334,7 @@ export function VoiceSettings({
                           })`
                         : selectedProfileId
                           ? "Saved local voice profile selected."
-                          : "Upload a clean voice reference for Delights Voice Clone.")}
+                          : "Upload a clean voice reference for Delights Vox.")}
                   </p>
 
                   {(referenceAudio || selectedProfileId) && (
@@ -478,7 +478,7 @@ export function VoiceSettings({
                   className="w-full"
                 />
                 <span className="text-xs font-normal text-studio-muted">
-                  Higher = better quality, slower. Delights Voice Clone locks one voice seed across every chunk automatically.
+                  Higher = better quality, slower. Delights Vox locks one voice seed across every chunk automatically.
                 </span>
               </label>
 

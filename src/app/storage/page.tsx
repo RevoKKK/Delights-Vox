@@ -215,7 +215,7 @@ export default function StoragePage() {
       activeTab="storage"
       badge="Local folder access"
       title="Folders"
-      description="Review and open the local Delights Voice Clone folders for scripts, jobs, audio outputs, and profiles."
+      description="Review and open the local Delights Vox folders for scripts, jobs, audio outputs, and profiles."
       aside={heroAside}
     >
       <section className="studio-card-bg mb-5 rounded-2xl border p-5">

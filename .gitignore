@@ -85,4 +85,6 @@ checkpoints/
 venv/
 .venv/
 env/
-*.egg-info/
+*.egg-info/data/webview2-profile/
+data/window-state.ini
+data/webview2-profile/

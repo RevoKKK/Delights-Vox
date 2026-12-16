@@ -191,7 +191,7 @@ function decodeReferenceAudio(referenceAudio: ReferenceAudioPayload) {
   const match = referenceAudio.dataUrl.match(/^data:(audio\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
   if (!match) {
     throw new RemoteProviderError("Invalid reference audio", {
-      publicMessage: "Delights Voice Clone requires a valid audio reference file."
+      publicMessage: "Delights Vox requires a valid audio reference file."
     });
   }
 
@@ -719,7 +719,7 @@ async function generateRemote(input: GenerateVoiceInput) {
   const isVoiceDesign = !referenceAudio && Boolean(input.voiceDescription?.trim());
   if (!referenceAudio && !isVoiceDesign) {
     throw new RemoteProviderError("Missing reference audio", {
-      publicMessage: "Delights Voice Clone requires reference audio for voice cloning."
+      publicMessage: "Delights Vox requires reference audio for voice cloning."
     });
   }
 

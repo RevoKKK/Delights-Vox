@@ -13,11 +13,9 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-[assembly: AssemblyTitle("Delights Voice Clone")]
+[assembly: AssemblyTitle("Delights Vox")]
 [assembly: AssemblyDescription("Local-first Burmese & English AI Voice Cloning Desktop Studio")]
-[assembly: AssemblyProduct("Delights Voice Clone")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyProduct("Delights Vox")]
 
 namespace DelightsLauncher
 {
@@ -104,7 +102,7 @@ namespace DelightsLauncher
 
         public NativeExitDialog(Icon appIcon)
         {
-            Text = "Exit Delights Voice Clone";
+            Text = "Exit Delights Vox";
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -121,7 +119,7 @@ namespace DelightsLauncher
             }
 
             Label title = new Label();
-            title.Text = "Exit Delights Voice Clone?";
+            title.Text = "Exit Delights Vox?";
             title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
             title.ForeColor = textPrimary;
             title.Location = new Point(22, 20);
@@ -196,7 +194,7 @@ namespace DelightsLauncher
             SelectedChoice = SetupChoice.Cancel;
             CreateShortcuts = true;
 
-            Text = "Delights Voice Clone - First-Time Setup";
+            Text = "Delights Vox - First-Time Setup";
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -218,7 +216,7 @@ namespace DelightsLauncher
             };
 
             Label titleLabel = new Label();
-            titleLabel.Text = "Welcome to Delights Voice Clone";
+            titleLabel.Text = "Welcome to Delights Vox";
             titleLabel.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
             titleLabel.ForeColor = textPrimary;
             titleLabel.Location = new Point(24, 20);
@@ -416,7 +414,7 @@ namespace DelightsLauncher
             this.stateFilePath = Path.Combine(repoRoot, "data", "window-state.ini");
             this.logFilePath = Path.Combine(repoRoot, "data", "logs", "next-studio.log");
 
-            Text = "Delights Voice Clone";
+            Text = "Delights Vox";
             BackColor = Color.FromArgb(10, 13, 20);
             ForeColor = Color.FromArgb(241, 245, 249);
             MinimumSize = new Size(980, 660);
@@ -477,7 +475,7 @@ namespace DelightsLauncher
             };
 
             Label title = new Label();
-            title.Text = "Delights Voice Clone";
+            title.Text = "Delights Vox";
             title.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
             title.ForeColor = Color.FromArgb(241, 245, 249);
             title.TextAlign = ContentAlignment.MiddleCenter;
@@ -538,8 +536,8 @@ namespace DelightsLauncher
             {
                 SetSplashStatus("Startup error: " + ex.Message);
                 MessageBox.Show(
-                    "Failed to initialize Delights Voice Clone:\n\n" + ex.Message,
-                    "Delights Voice Clone",
+                    "Failed to initialize Delights Vox:\n\n" + ex.Message,
+                    "Delights Vox",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -951,7 +949,7 @@ namespace DelightsLauncher
 
     internal static class Program
     {
-        private const string SingleInstanceMutexName = "Local\\DelightsVoiceCloneStudio_SingleInstance_v1";
+        private const string SingleInstanceMutexName = "Local\\DelightsVoxStudio_SingleInstance_v1";
         private static string webViewDirGlobal;
 
         private static readonly string[] WatchedRootFiles = new string[]
@@ -1109,7 +1107,7 @@ namespace DelightsLauncher
 
         private static void FocusExistingInstance()
         {
-            IntPtr hwnd = NativeWin32.FindWindow(null, "Delights Voice Clone");
+            IntPtr hwnd = NativeWin32.FindWindow(null, "Delights Vox");
             if (hwnd != IntPtr.Zero)
             {
                 if (NativeWin32.IsIconic(hwnd))
@@ -1186,8 +1184,8 @@ namespace DelightsLauncher
             {
                 ForceStopServersSilent(repoRoot);
                 MessageBox.Show(
-                    "Delights Voice Clone stopped and GPU VRAM released.",
-                    "Delights Voice Clone",
+                    "Delights Vox stopped and GPU VRAM released.",
+                    "Delights Vox",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );
@@ -1213,7 +1211,7 @@ namespace DelightsLauncher
                     {
                         MessageBox.Show(
                             "First-time setup script (scripts\\run-first-setup.ps1) is missing.",
-                            "Delights Voice Clone",
+                            "Delights Vox",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Error
                         );
@@ -1266,7 +1264,7 @@ namespace DelightsLauncher
                 {
                     MessageBox.Show(
                         "Missing WebView2 runtime bindings in scripts\\launcher\\webview2.\nRun scripts\\build-exe-launchers.ps1 to restore them.",
-                        "Delights Voice Clone",
+                        "Delights Vox",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );

@@ -13,13 +13,14 @@ import {
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import packageJson from "../../../package.json";
 import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 
 type ActiveTab = "script" | "voiceover" | "history" | "storage";
 
-const APP_VERSION = "v1.0.0";
+const APP_VERSION = `v${packageJson.version}`;
 const THEME_STORAGE_KEY = "delights-voice-theme";
 const SIDEBAR_STORAGE_KEY = "delights-sidebar-collapsed";
 
@@ -95,8 +96,12 @@ export function AppHeader() {
     });
   }, []);
 
-  // Preserve current exit confirmation, right-click guard, and keyboard shortcuts
+  // Context menu guard, keyboard shortcuts, and browser-only beforeunload fallback
   useEffect(() => {
+    const isNativeHost = Boolean(
+      (window as Window & { chrome?: { webview?: unknown } }).chrome?.webview
+    );
+
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
@@ -130,11 +135,15 @@ export function AppHeader() {
       }
     };
 
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    if (!isNativeHost) {
+      window.addEventListener("beforeunload", handleBeforeUnload);
+    }
     window.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (!isNativeHost) {
+        window.removeEventListener("beforeunload", handleBeforeUnload);
+      }
       window.removeEventListener("contextmenu", handleContextMenu);
       window.removeEventListener("keydown", handleKeyDown);
     };
@@ -153,7 +162,7 @@ export function AppHeader() {
         >
           <BrandLogo size={32} className="shrink-0" />
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold tracking-tight text-studio-text">Delights Voice Clone</p>
+            <p className="truncate text-sm font-bold tracking-tight text-studio-text">Delights Vox</p>
             <p className="flex items-center gap-1.5 text-[11px] font-medium text-studio-muted">
               <StatusDot tone={dot.tone} pulse={dot.pulse} />
               <span className="truncate">{engineStatus.label}</span>
@@ -174,7 +183,7 @@ export function AppHeader() {
                   title={`${item.label} (Ctrl+${item.shortcut})`}
                   className={`grid h-9 w-9 place-items-center rounded-xl transition ${
                     isActive
-                      ? "bg-studio-accent text-white shadow-sm shadow-studio-accent/25"
+                      ? "bg-studio-accent/15 text-studio-accent ring-1 ring-inset ring-studio-accent/30"
                       : "text-studio-muted hover:bg-studio-panelSoft hover:text-studio-text"
                   }`}
                 >
@@ -195,10 +204,10 @@ export function AppHeader() {
         </div>
       </header>
 
-      {/* Desktop Persistent Left Sidebar — Option 1: Tonal Surface + Hairline + Ambient Shadow */}
+      {/* Desktop Persistent Left Sidebar */}
       <aside
         className={`group/sidebar studio-sidebar-bg sticky top-0 z-30 hidden h-screen shrink-0 flex-col transition-[width] duration-200 lg:flex ${
-          collapsed ? "w-[74px]" : "w-[238px]"
+          collapsed ? "w-[74px]" : "w-[236px]"
         }`}
       >
         {/* Subtle Edge Collapse / Expand Toggle */}
@@ -207,69 +216,105 @@ export function AppHeader() {
           onClick={toggleCollapsed}
           title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted opacity-55 shadow-md transition duration-150 hover:border-studio-accent hover:text-studio-accent hover:opacity-100 group-hover/sidebar:opacity-100"
+          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted opacity-0 shadow-md transition duration-150 hover:border-studio-accent hover:text-studio-accent focus-visible:opacity-100 group-hover/sidebar:opacity-100"
         >
           {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
         </button>
 
-        {/* Brand Block */}
-        <div className="studio-sidebar-divider flex h-[76px] items-center border-b px-4">
+        {/* Brand Header */}
+        <div className="studio-sidebar-divider flex h-[74px] items-center border-b px-4">
           <button
             type="button"
             onClick={() => router.push("/")}
-            className="flex min-w-0 items-center gap-3 text-left"
+            className={`flex min-w-0 items-center text-left transition-opacity hover:opacity-90 ${
+              collapsed ? "mx-auto justify-center" : "gap-3"
+            }`}
           >
-            <BrandLogo size={38} className="shrink-0" />
+            <BrandLogo size={34} className="shrink-0" />
             {!collapsed && (
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold tracking-tight text-studio-text">Delights Voice</p>
-                <p className="truncate text-[11px] font-medium text-studio-accent">Clone Studio</p>
+                <p className="truncate text-[15px] font-bold leading-tight tracking-tight text-studio-text">
+                  Delights Vox
+                </p>
+                <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-studio-accent">
+                  Voice Studio
+                </p>
               </div>
             )}
           </button>
         </div>
 
-        {/* Navigation Buttons */}
-        <nav aria-label="Main navigation" className="grid gap-1.5 px-3 py-4">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => router.push(item.href)}
-                title={collapsed ? `${item.label} (Ctrl+${item.shortcut})` : `Ctrl+${item.shortcut}`}
-                className={`group flex h-11 items-center rounded-xl text-sm font-semibold transition ${
-                  collapsed ? "justify-center px-0" : "gap-3 px-3.5"
-                } ${
-                  isActive
-                    ? "bg-studio-accent text-white shadow-sm shadow-studio-accent/25"
-                    : "text-studio-muted hover:bg-studio-panelSoft/70 hover:text-studio-text"
-                }`}
-              >
-                <Icon size={18} className="shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Navigation Section */}
+        <div className="flex-1 overflow-y-auto px-3 py-4">
+          {!collapsed && (
+            <p className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-studio-muted/70">
+              Workspace
+            </p>
+          )}
+          <nav aria-label="Main navigation" className="grid gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => router.push(item.href)}
+                  title={collapsed ? `${item.label} (Ctrl+${item.shortcut})` : `${item.label} (Ctrl+${item.shortcut})`}
+                  className={`group relative flex h-10 items-center rounded-xl text-[13.5px] font-medium transition ${
+                    collapsed ? "justify-center px-0" : "gap-3 px-3"
+                  } ${
+                    isActive
+                      ? "bg-studio-accent/12 font-semibold text-studio-accent ring-1 ring-inset ring-studio-accent/25"
+                      : "text-studio-muted hover:bg-studio-panelSoft/75 hover:text-studio-text"
+                  }`}
+                >
+                  {isActive && !collapsed && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-2 left-0 top-2 w-[3px] rounded-r-full bg-studio-accent"
+                    />
+                  )}
+                  <Icon
+                    size={17}
+                    className={`shrink-0 transition ${
+                      isActive ? "text-studio-accent" : "text-studio-muted/85 group-hover:text-studio-text"
+                    }`}
+                  />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                  {!collapsed && (
+                    <kbd
+                      className={`ml-auto rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition ${
+                        isActive
+                          ? "bg-studio-accent/15 text-studio-accent"
+                          : "text-studio-muted/55 opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      Ctrl+{item.shortcut}
+                    </kbd>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-        {/* Persistent Bottom Engine Status, Theme Toggle & Version Footer */}
+        {/* Compact Bottom Engine Status + Utility Strip */}
         <div className="studio-sidebar-divider mt-auto grid gap-2.5 border-t p-3">
-          {/* Persistent Engine Status Pill */}
           <div
             title={`${engineStatus.label} — ${engineStatus.detail}`}
             className={`studio-control-bg flex items-center rounded-xl border ${
-              collapsed ? "justify-center px-0 py-2.5" : "justify-between gap-2 px-3 py-2.5"
+              collapsed ? "justify-center px-0 py-2.5" : "justify-between gap-2 px-3 py-2"
             }`}
           >
-            <div className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-2"}`}>
+            <div className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-2.5"}`}>
               <StatusDot tone={dot.tone} pulse={dot.pulse} />
               {!collapsed && (
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-studio-text">{engineStatus.label}</p>
-                  <p className="truncate text-[10px] text-studio-muted">
+                  <p className="truncate text-xs font-semibold leading-tight text-studio-text">
+                    {engineStatus.label}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10px] text-studio-muted">
                     {engineStatus.backend === "huggingface-space" ? "Online HF" : "Local GPU"}
                   </p>
                 </div>
@@ -290,22 +335,32 @@ export function AppHeader() {
             )}
           </div>
 
-          {/* Stable Theme Toggle */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-            className={`studio-soft-chip-bg flex h-10 items-center rounded-xl border text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 ${
-              collapsed ? "justify-center px-0" : "justify-between px-3"
+          {/* Unified Version + Theme Strip */}
+          <div
+            className={`flex items-center ${
+              collapsed ? "flex-col gap-1.5" : "justify-between px-1"
             }`}
           >
-            <span className="inline-flex items-center gap-2">
-              {theme === "dark" ? <Sun size={15} className="text-studio-accent" /> : <Moon size={15} className="text-studio-accent" />}
-              {!collapsed && <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
-            </span>
-          </button>
-
-          <p className="text-center text-[11px] font-medium tabular-nums text-studio-muted/75">{APP_VERSION}</p>
+            {!collapsed && (
+              <span className="text-[11px] font-medium tabular-nums text-studio-muted/75">
+                {APP_VERSION}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
+            >
+              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+            {collapsed && (
+              <span className="text-[10px] font-medium tabular-nums text-studio-muted/70">
+                {APP_VERSION}
+              </span>
+            )}
+          </div>
         </div>
       </aside>
     </>

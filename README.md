@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="public/assets/icons/app-icon.png" alt="Delights Voice Clone Logo" width="120" height="120" />
-  <h1>Delights Voice Clone</h1>
+  <img src="public/assets/icons/app-icon.png" alt="Delights Vox Logo" width="120" height="120" />
+  <h1>Delights Vox</h1>
   <p><strong>Local-First Burmese &amp; English AI Voice Cloning Desktop Studio</strong></p>
   <p>
     Powered by <strong>VoxCPM2</strong> (Local NVIDIA GPU &amp; Online Hugging Face) with Burmese Pronunciation QA,
@@ -49,7 +49,7 @@
 - **7-Day Checkpoint Resume:** Long multi-chunk jobs save progress per segment so interrupted runs resume automatically without regenerating completed audio.
 
 ### 🖥️ Native Windows Desktop Experience
-- **Single-File `.exe` Launcher:** Launch via `Delights-Voice-Clone.exe` with no flashing black CMD windows, custom Studio Teal splash screen, and System Tray controls.
+- **Single-File `.exe` Launcher:** Launch via `Delights-Vox.exe` with no flashing black CMD windows, custom Studio Teal splash screen, and System Tray controls.
 - **Interactive First-Time Auto-Setup:** Automatically detects a fresh PC and lets users choose between **Fast Setup (Online)** or **Full Setup (Local NVIDIA GPU)**, including automatic Node.js checks and Desktop/Start Menu shortcut creation.
 - **Smart Auto-Rebuild:** Detects modifications in `src/`, `package.json`, or config files and runs `npm install` / `npm run build` automatically before opening the app.
 - **Auto-Stop & GPU VRAM Release:** Closing the app window cleanly shuts down both the Next.js server (port `3000`) and local Python GPU server (port `7860`) to free VRAM immediately.
@@ -72,20 +72,20 @@
 
 Clone with Git:
 ```bash
-git clone [https://github.com/RevoKKK/Delights-Voice-Clone.git](https://github.com/RevoKKK/Delights-Voice-Clone.git)
-cd "Delights Voice Clone"
+git clone [https://github.com/RevoKKK/Delights-Vox.git](https://github.com/RevoKKK/Delights-Vox.git)
+cd "Delights Vox"
 ```
 *(Or click **Code → Download ZIP** on GitHub and extract the folder to a permanent location such as `Desktop` or `Documents`.)*
 
-### Step 2 — Run `Delights-Voice-Clone.exe` (Auto First-Time Setup)
+### Step 2 — Run `Delights-Vox.exe` (Auto First-Time Setup)
 
-1. Double-click **`Delights-Voice-Clone.exe`** in the project root folder.
+1. Double-click **`Delights-Vox.exe`** in the project root folder.
    > **Windows SmartScreen Notice:** Because the launcher is unsigned, Windows may show *"Windows protected your PC"* on the first launch. Click **More info → Run anyway**.
 2. On a fresh PC, the **First-Time Setup Dialog** opens automatically. Choose your mode:
    - **Fast Setup — Online (Hugging Face)** *(~1–2 min)*: Checks/installs Node.js, runs `npm install`, and builds the Studio. Ready to use on any PC without an NVIDIA GPU.
    - **Full Setup — Local NVIDIA GPU + Online (HF)** *(~5–15 min)*: Runs the complete setup including Python venv (`local-server/.voxcpm-venv`), CUDA PyTorch, VoxCPM2 dependencies, and the Studio build.
 3. Keep **"Create Desktop & Start Menu shortcuts after setup"** checked if you want quick-launch icons.
-4. Click **Start Setup**. Once finished, **Delights Voice Clone** opens automatically.
+4. Click **Start Setup**. Once finished, **Delights Vox** opens automatically.
 
 ### Launcher Command-Line Flags
 
@@ -93,10 +93,10 @@ All maintenance actions are built into the single root executable:
 
 | Command | Action |
 | :--- | :--- |
-| `Delights-Voice-Clone.exe` | Normal launch (auto-rebuilds only if source/config files changed) |
-| `Delights-Voice-Clone.exe --setup` | Re-open the First-Time Setup dialog (e.g., to upgrade from Fast Mode to Local GPU) |
-| `Delights-Voice-Clone.exe --rebuild` | Force a fresh production `npm run build` before launching |
-| `Delights-Voice-Clone.exe --stop` | Emergency force-stop for ports `3000` & `7860` and immediate GPU VRAM release |
+| `Delights-Vox.exe` | Normal launch (auto-rebuilds only if source/config files changed) |
+| `Delights-Vox.exe --setup` | Re-open the First-Time Setup dialog (e.g., to upgrade from Fast Mode to Local GPU) |
+| `Delights-Vox.exe --rebuild` | Force a fresh production `npm run build` before launching |
+| `Delights-Vox.exe --stop` | Emergency force-stop for ports `3000` & `7860` and immediate GPU VRAM release |
 
 ---
 
@@ -135,7 +135,7 @@ All maintenance actions are built into the single root executable:
    - Every edit automatically re-masters and updates the final merged WAV file.
 
 ### 6. Closing the App & Releasing GPU VRAM
-- Simply **close the app window (X)** or right-click the **System Tray icon → Quit Delights Voice Clone**.
+- Simply **close the app window (X)** or right-click the **System Tray icon → Quit Delights Vox**.
 - Both Next.js (`3000`) and the local VoxCPM2 GPU server (`7860`) shut down automatically within ~2 seconds, freeing all GPU VRAM.
 
 ---
@@ -176,13 +176,13 @@ DELIGHTS_KEEP_RAW_OUTPUT=false
 ### Project Structure
 
 ```text
-Delights Voice Clone/
-├── Delights-Voice-Clone.exe          # Primary Windows desktop launcher (auto-setup & auto-rebuild)
+Delights Vox/
+├── Delights-Vox.exe          # Primary Windows desktop launcher (auto-setup & auto-rebuild)
 ├── public/assets/icons/              # Studio Teal app icon (.png, .ico) & splash logo
 ├── local-server/                     # Local Python FastAPI + VoxCPM2 GPU inference server
 ├── scripts/
-│   ├── launcher/DelightsLauncher.cs  # Native C# source for Delights-Voice-Clone.exe
-│   ├── build-exe-launchers.ps1       # Recompiles Delights-Voice-Clone.exe using Windows csc.exe
+│   ├── launcher/DelightsLauncher.cs  # Native C# source for Delights-Vox.exe
+│   ├── build-exe-launchers.ps1       # Recompiles Delights-Vox.exe using Windows csc.exe
 │   ├── launch-delights.ps1           # Splash screen, System Tray, and Auto-Stop manager
 │   ├── run-first-setup.ps1           # Fast Online, Full Local GPU, and Auto-Rebuild runner
 │   ├── setup-delights.ps1            # Full local Python/CUDA/VoxCPM2 environment installer
@@ -193,7 +193,7 @@ Delights Voice Clone/
     └── lib/                          # Sentence-first chunker, Burmese normalizer, audio mastering, providers
 ```
 
-> **Note for Developers:** Editing files inside `src/`, `local-server/`, or `scripts/*.ps1` does **not** require rebuilding `Delights-Voice-Clone.exe`. Only re-run `scripts/build-exe-launchers.ps1` if you edit `scripts/launcher/DelightsLauncher.cs` or replace `delights-voice.ico`.
+> **Note for Developers:** Editing files inside `src/`, `local-server/`, or `scripts/*.ps1` does **not** require rebuilding `Delights-Vox.exe`. Only re-run `scripts/build-exe-launchers.ps1` if you edit `scripts/launcher/DelightsLauncher.cs` or replace `delights-voice.ico`.
 
 ---
 
@@ -203,6 +203,6 @@ Delights Voice Clone/
 | :--- | :--- |
 | **Windows SmartScreen warning on first launch** | Click **More info → Run anyway**. This only appears once on a new PC. |
 | **Voice drifts mid-take or varies between segments** | Adjust `VOXCPM_CHUNK_CHARS` in `.env.local` (`220–300`) and restart the app — no rebuild needed. Avoid placing emotion tags mid-sentence. |
-| **Port `3000` or `7860` stuck after an unexpected crash** | Run `Delights-Voice-Clone.exe --stop` in Terminal to force-kill stuck processes and release GPU VRAM. |
-| **Want to switch from Fast (Online) to Local NVIDIA GPU** | Run `Delights-Voice-Clone.exe --setup` and choose **Full Setup — Local NVIDIA GPU + Online (HF)**. |
-| **Code updated via `git pull` not showing up** | `Delights-Voice-Clone.exe` auto-rebuilds on change, or run `Delights-Voice-Clone.exe --rebuild` to force a fresh build. |
+| **Port `3000` or `7860` stuck after an unexpected crash** | Run `Delights-Vox.exe --stop` in Terminal to force-kill stuck processes and release GPU VRAM. |
+| **Want to switch from Fast (Online) to Local NVIDIA GPU** | Run `Delights-Vox.exe --setup` and choose **Full Setup — Local NVIDIA GPU + Online (HF)**. |
+| **Code updated via `git pull` not showing up** | `Delights-Vox.exe` auto-rebuilds on change, or run `Delights-Vox.exe --rebuild` to force a fresh build. |

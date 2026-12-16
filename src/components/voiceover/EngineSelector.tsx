@@ -149,7 +149,7 @@ export function EngineSelector() {
     <section className="grid gap-3 border-t border-studio-border/60 pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-sm font-semibold text-studio-text">
-          <Server size={15} className="text-studio-accent" /> Delights Voice Engine
+          <Server size={15} className="text-studio-accent" /> Delights Vox Engine
         </span>
         <div className="flex items-center gap-2">
           <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold ${badgeClass}`}>
@@ -164,7 +164,7 @@ export function EngineSelector() {
             }}
             disabled={providerHealthLoading}
             className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text disabled:opacity-50"
-            aria-label="Refresh Delights Voice backend health"
+            aria-label="Refresh Delights Vox backend health"
           >
             <RefreshCw size={14} className={providerHealthLoading ? "animate-spin" : ""} />
           </button>

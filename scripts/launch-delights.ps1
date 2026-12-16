@@ -286,11 +286,11 @@ function Open-StudioWindow([bool]$EnsureNext = $true) {
 $splashLogo = Load-ImageNoLock $SplashPng
 if (-not $splashLogo) { $splashLogo = Load-ImageNoLock $SourcePng }
 
-$script:SplashStatus = "Starting Delights Voice Studio..."
+$script:SplashStatus = "Starting Delights Vox Studio..."
 $script:BarPhase = 0.0
 
 $splash = New-Object System.Windows.Forms.Form
-$splash.Text = "Delights Voice Clone $AppVersion"
+$splash.Text = "Delights Vox $AppVersion"
 $splash.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $splash.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $splash.Size = New-Object System.Drawing.Size(420, 182)
@@ -346,7 +346,7 @@ $splash.Add_Paint({
     $statBrush  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(148, 163, 184))
     $verBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(100, 116, 139))
 
-    $g.DrawString("Delights Voice Clone", $titleFont, $titleBrush, 98, 35)
+    $g.DrawString("Delights Vox", $titleFont, $titleBrush, 98, 35)
     $g.DrawString("Voice Clone Studio", $subFont, $subBrush, 100, 63)
     $g.DrawString($script:SplashStatus, $statFont, $statBrush, 28, 108)
 
@@ -425,7 +425,7 @@ $appContext = New-Object System.Windows.Forms.ApplicationContext
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $tray.Icon = $script:AppIcon
-$tray.Text = "Delights Voice Clone $AppVersion"
+$tray.Text = "Delights Vox $AppVersion"
 $tray.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -439,14 +439,14 @@ $openItem.Add_Click({
 $stopEngineItem = $menu.Items.Add("Stop Local Engine & Free VRAM")
 $stopEngineItem.Add_Click({
     Stop-LocalPythonEngine
-    $tray.BalloonTipTitle = "Delights Voice Clone"
+    $tray.BalloonTipTitle = "Delights Vox"
     $tray.BalloonTipText = "Local voice engine stopped and GPU VRAM released."
     $tray.ShowBalloonTip(2000)
 })
 
 [void]$menu.Items.Add("-")
 
-$quitItem = $menu.Items.Add("Quit Delights Voice Clone")
+$quitItem = $menu.Items.Add("Quit Delights Vox")
 $quitItem.Add_Click({
     $script:Timer.Stop()
     Stop-LocalServers

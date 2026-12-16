@@ -191,7 +191,7 @@ function hasConfigGenerateEndpoint(value: unknown) {
 }
 
 function endpointName(baseUrl: string) {
-  return isLocalVoxCPM2Url(baseUrl) ? "Local Delights Voice server" : "Hugging Face Space";
+  return isLocalVoxCPM2Url(baseUrl) ? "Local Delights Vox server" : "Hugging Face Space";
 }
 
 async function probeJson(baseUrl: string, endpoint: string, hfToken?: string) {
@@ -268,7 +268,7 @@ export async function checkVoxCPM2Health(): Promise<VoxCPM2Health> {
       baseUrl,
       endpoint: "/api/health",
       latencyMs: 0,
-      message: "Local Delights Voice server is stopped. Click Start to connect."
+      message: "Local Delights Vox server is stopped. Click Start to connect."
     });
   }
 
