@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR"
 cd "$REPO_ROOT"
 
-APP_URL="http://localhost:3000"
+APP_URL="http://127.0.0.1:3000"
 PID_FILE="$REPO_ROOT/data/voxcpm-local.pid"
 NEXT_BIN="$REPO_ROOT/node_modules/next/dist/bin/next"
 BUILD_ID="$REPO_ROOT/.next/BUILD_ID"
@@ -251,6 +251,6 @@ step "Starting Delights Voice Clone at $APP_URL"
 info "Press Ctrl+C or close this terminal window to stop all servers cleanly."
 
 open_browser_when_ready
-npm run start &
+HOSTNAME=127.0.0.1 PORT=3000 node "$NEXT_BIN" start -H 127.0.0.1 -p 3000 &
 NEXT_PID=$!
 wait "$NEXT_PID"

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { EngineStatusProvider } from "@/components/layout/EngineStatusProvider";
+import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { StudioAppFrame } from "@/components/layout/StudioPageShell";
 import "./globals.css";
 
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="antialiased">
         <EngineStatusProvider>
           <StudioAppFrame>{children}</StudioAppFrame>
+          <NativeAppBridge />
         </EngineStatusProvider>
       </body>
     </html>

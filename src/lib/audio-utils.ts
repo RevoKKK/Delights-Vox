@@ -438,6 +438,7 @@ export interface PcmChunkMetrics {
   activeRmsDbfs: number;
   peakDbfs: number;
   activeRatio: number;
+  clippedRatio: number;
 }
 
 function dbfs(amplitude: number) {
@@ -452,12 +453,16 @@ export function measurePcm24Chunk(buffer: Buffer): PcmChunkMetrics {
 
   const sampleCount = Math.floor(wav.data.length / 3);
   if (sampleCount === 0) {
-    return { durationSeconds: 0, activeRmsDbfs: -Infinity, peakDbfs: -Infinity, activeRatio: 0 };
+    return { durationSeconds: 0, activeRmsDbfs: -Infinity, peakDbfs: -Infinity, activeRatio: 0, clippedRatio: 0 };
   }
 
+  const CLIP_THRESHOLD = 0.992;
   let peak = 0;
+  let clippedSamples = 0;
   for (let index = 0; index < sampleCount; index += 1) {
-    peak = Math.max(peak, Math.abs(wav.data.readIntLE(index * 3, 3)) / INT24_MAX);
+    const absSample = Math.abs(wav.data.readIntLE(index * 3, 3)) / INT24_MAX;
+    if (absSample > peak) peak = absSample;
+    if (absSample >= CLIP_THRESHOLD) clippedSamples += 1;
   }
 
   const activeThreshold = Math.max(peak * SILENCE_THRESHOLD_RATIO, Math.pow(10, -60 / 20));
@@ -476,9 +481,9 @@ export function measurePcm24Chunk(buffer: Buffer): PcmChunkMetrics {
     activeRmsDbfs: dbfs(activeRms),
     peakDbfs: dbfs(peak),
     activeRatio: activeSamples / sampleCount,
+    clippedRatio: clippedSamples / sampleCount,
   };
 }
-
 /**
  * Pitch-preserving WSOLA (Waveform Similarity Overlap-Add) time-stretch for 24-bit 48kHz mono PCM WAV.
  * speed > 1 speeds up speech (shorter duration); speed < 1 slows down speech (longer duration).
@@ -663,6 +668,61 @@ export async function matchPcm24ChunkLoudness(filePaths: string[]) {
   return adjustments;
 }
 
+// Remove DC offset and sub-70Hz rumble/plosive thumps before loudness matching & stitching.
+export async function cleanChunkPcm24File(filePath: string) {
+  const wav = await parsePcmWavFile(filePath);
+  const bytesPerSample = wav.bitsPerSample / 8;
+  if (bytesPerSample !== 3 || wav.dataSize === 0) return;
+
+  const handle = await fs.open(filePath, "r");
+  let data: Buffer;
+  try {
+    data = Buffer.alloc(wav.dataSize);
+    const { bytesRead } = await handle.read(data, 0, wav.dataSize, wav.dataStart);
+    if (bytesRead !== wav.dataSize) return;
+  } finally {
+    await handle.close();
+  }
+
+  const sampleCount = Math.floor(wav.dataSize / bytesPerSample);
+  if (sampleCount < 64) return;
+
+  const samples = new Float64Array(sampleCount);
+  let sum = 0;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const s = data.readIntLE(i * 3, 3) / INT24_MAX;
+    samples[i] = s;
+    sum += s;
+  }
+  const mean = sum / sampleCount;
+
+  // 2nd-order Butterworth high-pass filter at 70 Hz (Q = 0.7071)
+  const omega = (2 * Math.PI * 70) / wav.sampleRate;
+  const cosW = Math.cos(omega);
+  const sinW = Math.sin(omega);
+  const alpha = sinW / (2 * Math.SQRT1_2);
+  const a0 = 1 + alpha;
+  const b0 = ((1 + cosW) / 2) / a0;
+  const b1 = -(1 + cosW) / a0;
+  const b2 = ((1 + cosW) / 2) / a0;
+  const a1 = (-2 * cosW) / a0;
+  const a2 = (1 - alpha) / a0;
+
+  let z1 = 0;
+  let z2 = 0;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const x = samples[i] - mean;
+    const y = b0 * x + z1;
+    z1 = b1 * x - a1 * y + z2;
+    z2 = b2 * x - a2 * y;
+    const clamped = Math.max(INT24_MIN, Math.min(INT24_MAX, Math.round(y * INT24_MAX)));
+    data.writeIntLE(clamped, i * 3, 3);
+  }
+
+  const header = createPcmWavHeader(wav, data.length);
+  await fs.writeFile(filePath, Buffer.concat([header, data]));
+}
+
 export async function trimSilenceEdges(filePath: string) {
   const wav = await parsePcmWavFile(filePath);
   const bytesPerSample = wav.bitsPerSample / 8;
@@ -681,23 +741,37 @@ export async function trimSilenceEdges(filePath: string) {
   const sampleCount = Math.floor(wav.dataSize / bytesPerSample);
   if (sampleCount === 0) return;
 
-  let peak = 0;
-  for (let i = 0; i < sampleCount; i += 1) {
-    const magnitude = Math.abs(data.readIntLE(i * bytesPerSample, bytesPerSample));
-    if (magnitude > peak) peak = magnitude;
+  // 10ms RMS windows prevent isolated micro-clicks from keeping dead trailing silence
+  const windowSamples = Math.max(1, Math.round((wav.sampleRate * 10) / 1000));
+  const frameCount = Math.ceil(sampleCount / windowSamples);
+  const frameRms = new Float64Array(frameCount);
+  let peakRms = 0;
+
+  for (let f = 0; f < frameCount; f += 1) {
+    const startSample = f * windowSamples;
+    const endSample = Math.min(sampleCount, startSample + windowSamples);
+    let sq = 0;
+    for (let i = startSample; i < endSample; i += 1) {
+      const s = data.readIntLE(i * bytesPerSample, bytesPerSample) / INT24_MAX;
+      sq += s * s;
+    }
+    const rms = Math.sqrt(sq / Math.max(1, endSample - startSample));
+    frameRms[f] = rms;
+    if (rms > peakRms) peakRms = rms;
   }
-  if (peak === 0) return;
+  if (peakRms === 0) return;
 
-  const threshold = peak * SILENCE_THRESHOLD_RATIO;
-  let first = 0;
-  while (first < sampleCount && Math.abs(data.readIntLE(first * bytesPerSample, bytesPerSample)) <= threshold) first += 1;
-  let last = sampleCount - 1;
-  while (last > first && Math.abs(data.readIntLE(last * bytesPerSample, bytesPerSample)) <= threshold) last -= 1;
-  if (first >= last) return;
+  const rmsThreshold = Math.max(peakRms * 0.03, Math.pow(10, -52 / 20));
+  let firstFrame = 0;
+  while (firstFrame < frameCount && frameRms[firstFrame] < rmsThreshold) firstFrame += 1;
+  let lastFrame = frameCount - 1;
+  while (lastFrame > firstFrame && frameRms[lastFrame] < rmsThreshold) lastFrame -= 1;
+  if (firstFrame >= lastFrame) return;
 
-  const guard = Math.round((wav.sampleRate * SILENCE_GUARD_MILLISECONDS) / 1000);
-  const start = Math.max(0, first - guard);
-  const end = Math.min(sampleCount, last + 1 + guard);
+  const headGuard = Math.round((wav.sampleRate * SILENCE_GUARD_MILLISECONDS) / 1000);
+  const tailGuard = Math.round((wav.sampleRate * 35) / 1000);
+  const start = Math.max(0, firstFrame * windowSamples - headGuard);
+  const end = Math.min(sampleCount, (lastFrame + 1) * windowSamples + tailGuard);
   if (start === 0 && end === sampleCount) return;
 
   const trimmed = data.subarray(start * bytesPerSample, end * bytesPerSample);

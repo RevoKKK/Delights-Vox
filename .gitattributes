@@ -9,3 +9,4 @@
 *.ico binary
 *.wav binary
 *.mp3 binary
+*.dll binary

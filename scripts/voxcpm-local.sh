@@ -75,5 +75,5 @@ else
   python -c "from huggingface_hub import snapshot_download; snapshot_download('openbmb/VoxCPM2')"
 fi
 
-echo "[delights-local] starting server on http://0.0.0.0:${VOXCPM_PORT:-7860} ..."
+echo "[delights-local] starting server on http://${VOXCPM_HOST:-127.0.0.1}:${VOXCPM_PORT:-7860} ..."
 exec python server.py

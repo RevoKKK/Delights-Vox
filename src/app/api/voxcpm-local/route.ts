@@ -204,7 +204,17 @@ export async function POST() {
 
   await ensureDataDirs();
   const logPath = path.join(logsDir, "voxcpm-local.log");
-  const logFd = openSync(logPath, "a");
+  const MAX_LOG_BYTES = 5 * 1024 * 1024;
+  let logOpenFlag: "a" | "w" = "a";
+  try {
+    const stat = await fs.stat(logPath);
+    if (stat.size > MAX_LOG_BYTES) {
+      logOpenFlag = "w";
+    }
+  } catch {
+    // Log file does not exist yet
+  }
+  const logFd = openSync(logPath, logOpenFlag);
 
   try {
     // Keep detached=false on Windows so libuv applies CREATE_NO_WINDOW and never pops up a CMD window
@@ -213,7 +223,11 @@ export async function POST() {
       detached: process.platform !== "win32",
       shell: false,
       windowsHide: true,
-      env: { ...process.env, PYTHONUNBUFFERED: "1" },
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: "1",
+        VOXCPM_HOST: process.env.VOXCPM_HOST || "127.0.0.1"
+      },
       stdio: ["ignore", logFd, logFd]
     });
 

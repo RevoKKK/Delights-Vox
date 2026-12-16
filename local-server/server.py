@@ -187,16 +187,132 @@ def _decode_base64_audio(audio_base64: str) -> bytes:
     return base64.b64decode(payload)
 
 
+_REF_F0_CACHE: dict[str, float] = {}
+
+
+def _preprocess_reference_audio(raw_bytes: bytes) -> Optional[tuple[np.ndarray, int, float]]:
+    """Clean uploaded reference audio for higher clone clarity & stability:
+    Mono -> DC offset removal -> 80Hz gentle HPF -> 10ms RMS edge trim -> -18 dBFS active RMS normalize.
+    """
+    try:
+        wav, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32", always_2d=False)
+    except Exception:
+        return None
+
+    if wav is None or wav.size == 0 or sr <= 0:
+        return None
+
+    if wav.ndim > 1:
+        wav = np.mean(wav, axis=1, dtype=np.float32)
+    else:
+        wav = np.asarray(wav, dtype=np.float32)
+
+    wav = np.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0)
+    if wav.shape[0] < int(sr * 0.25):
+        return None
+
+    # 1. Remove DC offset
+    wav = wav - float(np.mean(wav))
+
+    # 2. Gentle zero-phase high-pass filter (60-95Hz raised-cosine roll-off) to remove rumble/AC hum
+    n = wav.shape[0]
+    spec = np.fft.rfft(wav)
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+    gain = np.ones_like(freqs, dtype=np.float32)
+    gain[freqs <= 60.0] = 0.0
+    trans = (freqs > 60.0) & (freqs < 95.0)
+    gain[trans] = 0.5 * (1.0 - np.cos(np.pi * (freqs[trans] - 60.0) / 35.0))
+    wav = np.fft.irfft(spec * gain, n=n).astype(np.float32)
+
+    # 3. Trim excessive leading/trailing silence using 10ms RMS windows (keep 80ms natural guard)
+    win = max(1, int(sr * 0.01))
+    pad = (-wav.shape[0]) % win
+    frames = np.pad(wav, (0, pad)).reshape(-1, win)
+    frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
+    peak_rms = float(np.max(frame_rms)) if frame_rms.size else 0.0
+    if peak_rms > 0.0:
+        rms_thresh = max(peak_rms * 0.035, 10.0 ** (-48.0 / 20.0))
+        active = np.flatnonzero(frame_rms >= rms_thresh)
+        if active.size > 0:
+            guard = int(sr * 0.08)
+            start = max(0, int(active[0]) * win - guard)
+            end = min(wav.shape[0], int(active[-1] + 1) * win + guard)
+            if (end - start) >= int(sr * 1.5):
+                wav = wav[start:end]
+
+    # 4. Gentle 10ms edge fade-in/out
+    fade = min(int(sr * 0.01), wav.shape[0] // 8)
+    if fade > 1:
+        ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(fade, dtype=np.float32) / float(fade)))
+        wav[:fade] *= ramp
+        wav[-fade:] *= ramp[::-1]
+
+    # 5. Normalize active speech RMS to -18 dBFS, clamped to [-12dB, +12dB] and -1.5 dBFS peak ceiling
+    abs_wav = np.abs(wav)
+    peak = float(np.max(abs_wav))
+    if peak > 1e-6:
+        active_mask = abs_wav >= max(peak * 0.03, 10.0 ** (-50.0 / 20.0))
+        active_samples = wav[active_mask] if np.any(active_mask) else wav
+        active_rms = float(np.sqrt(np.mean(active_samples * active_samples)))
+        if active_rms > 1e-6:
+            target_rms = 10.0 ** (-18.0 / 20.0)
+            req_gain = target_rms / active_rms
+            max_gain = 10.0 ** (12.0 / 20.0)
+            min_gain = 10.0 ** (-12.0 / 20.0)
+            peak_cap_gain = (10.0 ** (-1.5 / 20.0)) / peak
+            final_gain = min(max(req_gain, min_gain), max_gain, peak_cap_gain)
+            wav = np.clip(wav * final_gain, -1.0, 1.0).astype(np.float32)
+
+    ref_f0 = estimate_median_f0_hz(wav, sr)
+    return wav, sr, ref_f0
+
+
+def _get_cached_reference_f0(ref_id: str, ref_path: str) -> float:
+    cached = _REF_F0_CACHE.get(ref_id)
+    if cached is not None:
+        return cached
+    try:
+        wav, sr = sf.read(ref_path, dtype="float32", always_2d=False)
+        if wav.ndim > 1:
+            wav = np.mean(wav, axis=1, dtype=np.float32)
+        f0 = estimate_median_f0_hz(wav, int(sr))
+    except Exception:
+        f0 = 0.0
+    _REF_F0_CACHE[ref_id] = f0
+    return f0
+
+
 def _store_reference_bytes(raw_bytes: bytes, ext: str = ".wav") -> tuple[str, str]:
     safe_ext = ext if ext.startswith(".") and len(ext) <= 6 else ".wav"
-    ref_id = hashlib.sha256(raw_bytes).hexdigest()[:24]
-    ref_path = os.path.join(REF_CACHE_DIR, f"ref_{ref_id}{safe_ext}")
-    if not os.path.exists(ref_path):
-        tmp_path = f"{ref_path}.tmp.{os.getpid()}"
-        with open(tmp_path, "wb") as handle:
-            handle.write(raw_bytes)
-        os.replace(tmp_path, ref_path)
-    return ref_id, ref_path
+    ref_id = hashlib.sha256(b"studio-clean-v1:" + raw_bytes).hexdigest()[:24]
+
+    cleaned_path = os.path.join(REF_CACHE_DIR, f"ref_{ref_id}.wav")
+    if os.path.exists(cleaned_path):
+        return ref_id, cleaned_path
+
+    fallback_path = os.path.join(REF_CACHE_DIR, f"ref_{ref_id}{safe_ext}")
+    if os.path.exists(fallback_path):
+        return ref_id, fallback_path
+
+    preprocessed = _preprocess_reference_audio(raw_bytes)
+    if preprocessed is not None:
+        cleaned_wav, sr, ref_f0 = preprocessed
+        tmp_path = f"{cleaned_path}.tmp.{os.getpid()}"
+        sf.write(tmp_path, cleaned_wav, sr, subtype="PCM_24", format="WAV")
+        os.replace(tmp_path, cleaned_path)
+        _REF_F0_CACHE[ref_id] = ref_f0
+        print(
+            f"{APP_TAG} reference cleaned id={ref_id[:8]} dur={cleaned_wav.shape[0] / sr:.2f}s "
+            f"sr={sr} f0={ref_f0:.1f}Hz",
+            flush=True,
+        )
+        return ref_id, cleaned_path
+
+    tmp_path = f"{fallback_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "wb") as handle:
+        handle.write(raw_bytes)
+    os.replace(tmp_path, fallback_path)
+    return ref_id, fallback_path
 
 
 def _find_cached_reference(reference_id: str) -> Optional[str]:
@@ -386,11 +502,15 @@ def api_upload_reference(payload: ReferencePayload):
     try:
         raw_bytes = _decode_base64_audio(payload.audio_base64)
         ext = os.path.splitext(payload.filename or "reference.wav")[1].lower() or ".wav"
-        ref_id, _ = _store_reference_bytes(raw_bytes, ext=ext)
-        return {"ok": True, "reference_id": ref_id}
+        ref_id, ref_path = _store_reference_bytes(raw_bytes, ext=ext)
+        ref_f0 = _get_cached_reference_f0(ref_id, ref_path)
+        return {
+            "ok": True,
+            "reference_id": ref_id,
+            "reference_median_f0_hz": round(float(ref_f0), 1),
+        }
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"Invalid reference audio: {exc}") from exc
-
 
 @app.post("/api/generate")
 def api_generate(payload: DirectGeneratePayload):
@@ -467,6 +587,7 @@ app = gr.mount_gradio_app(app, demo, path="/")
 
 
 if __name__ == "__main__":
+    host = os.environ.get("VOXCPM_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = int(os.environ.get("VOXCPM_PORT", "7860"))
-    print(f"{APP_TAG} serving Direct API + Gradio on http://0.0.0.0:{port}", flush=True)
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")
+    print(f"{APP_TAG} serving Direct API + Gradio on http://{host}:{port}", flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="info")

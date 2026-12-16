@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function isAllowedHostHeader(hostHeader: string | null): boolean {
   if (!hostHeader) return false;
@@ -31,10 +30,6 @@ function isAllowedOrigin(originHeader: string, expectedHost: string | null): boo
 }
 
 export function proxy(request: NextRequest) {
-  if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
-    return NextResponse.next();
-  }
-
   const host = request.headers.get("host");
   if (!isAllowedHostHeader(host)) {
     return NextResponse.json({ ok: false, error: "Forbidden host." }, { status: 403 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   applyChunkEdgeFades,
   clampChunkSpeed,
+  cleanChunkPcm24File,
   convertRemoteAudioToPcm24Wav,
   getPunctuationAwarePauseMilliseconds,
   matchPcm24ChunkLoudness,
@@ -201,7 +202,11 @@ function decodeReferenceAudio(referenceAudio: ReferenceAudioPayload) {
 }
 
 // --- Direct FastAPI Local Client ---
-async function uploadReferenceDirect(baseUrl: string, referenceAudio: ReferenceAudioPayload): Promise<string> {
+// --- Direct FastAPI Local Client ---
+async function uploadReferenceDirectWithMeta(
+  baseUrl: string,
+  referenceAudio: ReferenceAudioPayload
+): Promise<{ referenceId: string; referenceMedianF0Hz: number }> {
   const filename = sanitizeFilename(referenceAudio.filename || "reference.wav");
   const response = await fetchWithTimeout(`${baseUrl}/api/reference`, {
     method: "POST",
@@ -212,18 +217,27 @@ async function uploadReferenceDirect(baseUrl: string, referenceAudio: ReferenceA
     })
   });
   assertOkResponse(response, "Local reference audio upload failed");
-  const json = await readJsonResponse<{ ok?: boolean; reference_id?: string }>(
-    response,
-    "Invalid reference upload response from local server."
-  );
+  const json = await readJsonResponse<{
+    ok?: boolean;
+    reference_id?: string;
+    reference_median_f0_hz?: number;
+  }>(response, "Invalid reference upload response from local server.");
   if (!json.reference_id) {
     throw new RemoteProviderError("Missing reference_id", {
       publicMessage: "Local server did not return a reference id."
     });
   }
-  return json.reference_id;
+  const referenceMedianF0Hz =
+    typeof json.reference_median_f0_hz === "number" && Number.isFinite(json.reference_median_f0_hz)
+      ? json.reference_median_f0_hz
+      : 0;
+  return { referenceId: json.reference_id, referenceMedianF0Hz };
 }
 
+async function uploadReferenceDirect(baseUrl: string, referenceAudio: ReferenceAudioPayload): Promise<string> {
+  const uploaded = await uploadReferenceDirectWithMeta(baseUrl, referenceAudio);
+  return uploaded.referenceId;
+}
 async function generateChunkDirect(
   baseUrl: string,
   ctx: ChunkSynthContext,
@@ -397,15 +411,21 @@ function shouldRetrySubmit(error: unknown) {
 const SUBMIT_RETRY_ATTEMPTS = 5;
 
 // --- Smart Emotion-Aware Consistency Guard ---
+// --- Smart Emotion-Aware Consistency Guard ---
 const BADCASE_MAX_RETRIES = 2;
 const SOFT_CONSISTENCY_MAX_RETRIES = 1;
 const BADCASE_MIN_SECONDS = 5;
 const BADCASE_MIN_CHARS_PER_SECOND = 4.5;
+const BADCASE_SILENCE_RMS_DBFS = -46;
+const BADCASE_MAX_CLIPPED_RATIO = 0.005;
+const BADCASE_TRUNCATION_MIN_CHARS = 35;
+const BADCASE_TRUNCATION_MAX_CPS = 34;
 const FIRST_CHUNK_MIN_CPS = 5.5;
 const FIRST_CHUNK_MAX_CPS = 26;
 const CONSISTENCY_MAX_PACE_RATIO = 1.22;
 const CONSISTENCY_MAX_LEVEL_DELTA_DB = 4.5;
 const CONSISTENCY_MAX_PITCH_SEMITONES = 2.2;
+const REFERENCE_ANCHOR_MAX_PITCH_SEMITONES = 3.2;
 const EXPRESSIVE_MAX_LEVEL_DELTA_DB = 6.5;
 
 interface TakeStats {
@@ -413,6 +433,8 @@ interface TakeStats {
   activeRmsDbfs: number;
   medianF0Hz: number;
   seconds: number;
+  clippedRatio?: number;
+  textLength?: number;
 }
 
 interface CheckpointMeta {
@@ -434,20 +456,34 @@ function pitchDeltaSemitones(f0Hz: number, baselineHz: number) {
 
 function takeStats(chunkText: string, wav: Buffer, medianF0Hz = 0): TakeStats {
   const measured = measurePcm24Chunk(wav);
+  const textLength = chunkText.trim().length;
   return {
-    charsPerSecond: measured.durationSeconds > 0 ? chunkText.trim().length / measured.durationSeconds : Infinity,
+    charsPerSecond: measured.durationSeconds > 0 ? textLength / measured.durationSeconds : Infinity,
     activeRmsDbfs: measured.activeRmsDbfs,
     medianF0Hz,
     seconds: measured.durationSeconds,
+    clippedRatio: measured.clippedRatio,
+    textLength,
   };
 }
 
 function isSevereBadcase(stats: TakeStats) {
   if (!Number.isFinite(stats.charsPerSecond) || !Number.isFinite(stats.activeRmsDbfs)) return true;
-  return stats.seconds > BADCASE_MIN_SECONDS && stats.charsPerSecond < BADCASE_MIN_CHARS_PER_SECOND;
+  if (stats.activeRmsDbfs < BADCASE_SILENCE_RMS_DBFS || stats.seconds < 0.25) return true;
+  if ((stats.clippedRatio ?? 0) > BADCASE_MAX_CLIPPED_RATIO) return true;
+  if (stats.seconds > BADCASE_MIN_SECONDS && stats.charsPerSecond < BADCASE_MIN_CHARS_PER_SECOND) return true;
+  if ((stats.textLength ?? 0) >= BADCASE_TRUNCATION_MIN_CHARS && stats.charsPerSecond > BADCASE_TRUNCATION_MAX_CPS) {
+    return true;
+  }
+  return false;
 }
 
-function consistencyScore(stats: TakeStats, baseline: TakeStats[], isExpressive: boolean) {
+function consistencyScore(
+  stats: TakeStats,
+  baseline: TakeStats[],
+  isExpressive: boolean,
+  referenceF0Hz = 0
+) {
   if (!Number.isFinite(stats.charsPerSecond) || !Number.isFinite(stats.activeRmsDbfs)) return Infinity;
   const badcasePenalty = isSevereBadcase(stats) ? 100 : 0;
 
@@ -460,15 +496,20 @@ function consistencyScore(stats: TakeStats, baseline: TakeStats[], isExpressive:
   if (baseline.length === 0) {
     const anchorPenalty = stats.seconds > 2.5 ? Math.abs(Math.log(stats.charsPerSecond / 13)) * 5 : 0;
     const openingBadcase = stats.charsPerSecond < FIRST_CHUNK_MIN_CPS ? 100 : 0;
-    return openingBadcase + anchorPenalty;
+    const refPitchPenalty =
+      referenceF0Hz > 0 && stats.medianF0Hz > 0
+        ? pitchDeltaSemitones(stats.medianF0Hz, referenceF0Hz) * 1.8
+        : 0;
+    return badcasePenalty + openingBadcase + anchorPenalty + refPitchPenalty;
   }
 
   const pace = median(baseline.map((item) => item.charsPerSecond));
   const level = median(baseline.map((item) => item.activeRmsDbfs));
   const validF0s = baseline.map((item) => item.medianF0Hz).filter((v) => v > 0);
+  const anchorF0 = validF0s.length > 0 ? median(validF0s) : referenceF0Hz;
   const pitchPenalty =
-    validF0s.length > 0 && stats.medianF0Hz > 0
-      ? pitchDeltaSemitones(stats.medianF0Hz, median(validF0s)) * 2.5
+    anchorF0 > 0 && stats.medianF0Hz > 0
+      ? pitchDeltaSemitones(stats.medianF0Hz, anchorF0) * 2.5
       : 0;
 
   return (
@@ -479,7 +520,12 @@ function consistencyScore(stats: TakeStats, baseline: TakeStats[], isExpressive:
   );
 }
 
-function isConsistencyOutlier(stats: TakeStats, baseline: TakeStats[], isExpressive: boolean) {
+function isConsistencyOutlier(
+  stats: TakeStats,
+  baseline: TakeStats[],
+  isExpressive: boolean,
+  referenceF0Hz = 0
+) {
   if (isSevereBadcase(stats)) return true;
 
   if (isExpressive) {
@@ -492,6 +538,10 @@ function isConsistencyOutlier(stats: TakeStats, baseline: TakeStats[], isExpress
     if (stats.seconds > 2.5 && (stats.charsPerSecond < FIRST_CHUNK_MIN_CPS || stats.charsPerSecond > FIRST_CHUNK_MAX_CPS)) {
       return true;
     }
+    if (referenceF0Hz > 0 && stats.medianF0Hz > 0) {
+      const refSemitones = pitchDeltaSemitones(stats.medianF0Hz, referenceF0Hz);
+      if (refSemitones > REFERENCE_ANCHOR_MAX_PITCH_SEMITONES) return true;
+    }
     return false;
   }
 
@@ -502,20 +552,25 @@ function isConsistencyOutlier(stats: TakeStats, baseline: TakeStats[], isExpress
   if (Math.abs(stats.activeRmsDbfs - level) > CONSISTENCY_MAX_LEVEL_DELTA_DB) return true;
 
   const validF0s = baseline.map((item) => item.medianF0Hz).filter((v) => v > 0);
-  if (validF0s.length > 0 && stats.medianF0Hz > 0) {
-    const semitones = pitchDeltaSemitones(stats.medianF0Hz, median(validF0s));
+  const anchorF0 = validF0s.length > 0 ? median(validF0s) : referenceF0Hz;
+  if (anchorF0 > 0 && stats.medianF0Hz > 0) {
+    const semitones = pitchDeltaSemitones(stats.medianF0Hz, anchorF0);
     if (semitones > CONSISTENCY_MAX_PITCH_SEMITONES) return true;
   }
 
   return false;
 }
 
-function getOutlierMaxRetries(stats: TakeStats, baseline: TakeStats[], isExpressive: boolean) {
+function getOutlierMaxRetries(
+  stats: TakeStats,
+  baseline: TakeStats[],
+  isExpressive: boolean,
+  referenceF0Hz = 0
+) {
   if (isSevereBadcase(stats)) return BADCASE_MAX_RETRIES;
-  if (isConsistencyOutlier(stats, baseline, isExpressive)) return SOFT_CONSISTENCY_MAX_RETRIES;
+  if (isConsistencyOutlier(stats, baseline, isExpressive, referenceF0Hz)) return SOFT_CONSISTENCY_MAX_RETRIES;
   return 0;
 }
-
 async function downloadRemoteAudio(audioUrl: string, hfToken?: string) {
   const response = await fetchWithTimeout(audioUrl, {
     method: "GET",
@@ -578,6 +633,7 @@ async function masterAndMergeChunks(
   const interChunkPauses = computeInterChunkPauses(chunkMeta);
 
   for (const [index, chunkPath] of workingPaths.entries()) {
+    await cleanChunkPcm24File(chunkPath);
     await trimSilenceEdges(chunkPath);
     const chunkSpeed = clampChunkSpeed(chunkMeta[index]?.speed);
     if (chunkSpeed !== 1) {
@@ -692,11 +748,11 @@ async function generateRemote(input: GenerateVoiceInput) {
 
   let directReferenceId: string | undefined;
   let uploadedReferencePath: string | undefined;
-
-  if (referenceAudio) {
+  let referenceMedianF0Hz = 0;
+    if (referenceAudio) {
     if (useDirectApi) {
-      directReferenceId = await withRetry(
-        () => uploadReferenceDirect(baseUrl, referenceAudio),
+      const uploaded = await withRetry(
+        () => uploadReferenceDirectWithMeta(baseUrl, referenceAudio),
         shouldRetryHFError,
         2,
         async (error, attempt) => {
@@ -708,8 +764,10 @@ async function generateRemote(input: GenerateVoiceInput) {
           });
         }
       );
+      directReferenceId = uploaded.referenceId;
+      referenceMedianF0Hz = uploaded.referenceMedianF0Hz;
     } else {
-      uploadedReferencePath = await withRetry(
+        uploadedReferencePath = await withRetry(
         () => uploadReferenceAudioGradio(baseUrl, referenceAudio, hfToken),
         shouldRetryHFError,
         2,
@@ -950,12 +1008,12 @@ async function generateRemote(input: GenerateVoiceInput) {
       const isExpressive = chunk.hasExplicitEmotion;
       let best = await produceTake(0);
       let selectedStats = takeStats(chunk.text, best.converted.wav, best.medianF0Hz);
-      let selectedScore = consistencyScore(selectedStats, neutralBaselineStats, isExpressive);
+      let selectedScore = consistencyScore(selectedStats, neutralBaselineStats, isExpressive, referenceMedianF0Hz);
       let takeCount = 1;
 
       for (
         let attempt = 1;
-        attempt <= getOutlierMaxRetries(selectedStats, neutralBaselineStats, isExpressive);
+        attempt <= getOutlierMaxRetries(selectedStats, neutralBaselineStats, isExpressive, referenceMedianF0Hz);
         attempt += 1
       ) {
         await appendGenerationLog("chunk_consistency_retry", {
@@ -969,17 +1027,33 @@ async function generateRemote(input: GenerateVoiceInput) {
           seconds: selectedStats.seconds.toFixed(2),
           charsPerSecond: selectedStats.charsPerSecond.toFixed(2),
           medianF0Hz: selectedStats.medianF0Hz.toFixed(1),
+          referenceF0Hz: referenceMedianF0Hz.toFixed(1),
           activeRmsDbfs: selectedStats.activeRmsDbfs.toFixed(2),
+          clippedRatio: ((selectedStats.clippedRatio ?? 0) * 100).toFixed(2),
         });
         const candidate = await produceTake(attempt);
         const candidateStats = takeStats(chunk.text, candidate.converted.wav, candidate.medianF0Hz);
-        const candidateScore = consistencyScore(candidateStats, neutralBaselineStats, isExpressive);
+        const candidateScore = consistencyScore(candidateStats, neutralBaselineStats, isExpressive, referenceMedianF0Hz);
         takeCount += 1;
         if (candidateScore < selectedScore) {
           best = candidate;
           selectedStats = candidateStats;
           selectedScore = candidateScore;
         }
+      }
+
+      if (isSevereBadcase(selectedStats) || isConsistencyOutlier(selectedStats, neutralBaselineStats, isExpressive, referenceMedianF0Hz)) {
+        await appendGenerationLog("chunk_qa_warning", {
+          jobId: input.jobId,
+          chunk: chunkIndex + 1,
+          chunks: taggedChunks.length,
+          severeBadcase: isSevereBadcase(selectedStats),
+          seconds: selectedStats.seconds.toFixed(2),
+          charsPerSecond: selectedStats.charsPerSecond.toFixed(2),
+          medianF0Hz: selectedStats.medianF0Hz.toFixed(1),
+          referenceF0Hz: referenceMedianF0Hz.toFixed(1),
+          activeRmsDbfs: selectedStats.activeRmsDbfs.toFixed(2),
+        });
       }
 
       if (!isExpressive) {
