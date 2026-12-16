@@ -27,6 +27,18 @@ export interface GenerationStarted {
   createdAt: string;
 }
 
+const globalGenerationState = globalThis as typeof globalThis & {
+  __delightsActiveGenerationJobs?: Set<string>;
+};
+
+const activeGenerationJobs =
+  globalGenerationState.__delightsActiveGenerationJobs ??
+  (globalGenerationState.__delightsActiveGenerationJobs = new Set<string>());
+
+export function isGenerationJobActive(jobId: string): boolean {
+  return activeGenerationJobs.has(jobId);
+}
+
 function providerErrorMessage(error: unknown) {
   if (error instanceof RemoteProviderError) return error.publicMessage;
   if (error instanceof Error) return error.message;
@@ -38,7 +50,6 @@ function formatJobContent(providerName: string, audio: GenerateVoiceResult) {
   return `Generated voice metadata.\n\nProvider: ${providerName}\nFormat: ${audio.format}\nAudio file: ${audio.filename}${metadata}`;
 }
 
-// The job fields shared across every save for one generation; status/content are added per save.
 type BaseJob = Omit<JobRecord, "status" | "content" | "createdAt"> & { createdAt: string };
 
 type GenerationContext = {
@@ -48,13 +59,7 @@ type GenerationContext = {
   title: string;
 };
 
-// Runs the long multi-chunk generation in the background after the request has returned the
-// jobId. Progress is written to the job record (polled by the client); it never throws — any
-// failure is recorded on the job so a long script can't surface as a dropped HTTP request.
 async function runGeneration({ baseJob, effectiveInput, scriptId, title }: GenerationContext) {
-  // Track the latest chunk progress so a failure can localize WHICH chunk broke (Phase 3 error
-  // localization). Without this, the failed job would lose completedChunks/totalChunks and the
-  // client couldn't show the failing segment in the visual cells.
   let lastProgress: { completedChunks: number; totalChunks: number; progressMessage?: string } | undefined;
 
   try {
@@ -101,10 +106,18 @@ async function runGeneration({ baseJob, effectiveInput, scriptId, title }: Gener
       error: providerErrorMessage(error),
       content: "Generation failed before audio output was created."
     }).catch(() => undefined);
+  } finally {
+    activeGenerationJobs.delete(baseJob.id);
   }
 }
 
 export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise<GenerationStarted> {
+  if (activeGenerationJobs.size > 0) {
+    throw new RemoteProviderError("Generation already in progress", {
+      publicMessage: "Another voice generation is already running. Please wait for it to finish first."
+    });
+  }
+
   let effectiveInput = { ...input };
   if (input.voiceProfileId) {
     const saved = await getVoiceProfile(input.voiceProfileId);
@@ -115,8 +128,7 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
       referenceQualityReport: effectiveInput.referenceQualityReport || saved.profile.qualityReport
     };
   }
-  // Burmese scripts get the production QA layer (pronunciation normalization + approval gate +
-  // reference-quality block) automatically — keyed on spoken language (excluding inline tags).
+
   const spokenScript = stripInlineEmotionTags(effectiveInput.script);
   const isBurmeseScript = detectScriptLanguage(spokenScript).code === "my";
 
@@ -163,24 +175,26 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
     lexiconRevision: effectiveInput.lexiconRevision,
     normalizationChanges,
     referenceQualityScore: effectiveInput.referenceQualityReport?.score,
-    // Reference text is stored as profile notes only. The provider intentionally uses isolated
-    // reference-audio cloning, so job metadata must not claim a transcript was sent.
     referenceTranscriptUsed: false,
     createdAt
   };
 
-  await saveJob({
-    ...baseJob,
-    status: "generating",
-    completedChunks: 0,
-    totalChunks: 0,
-    progressMessage: "Preparing audio generation.",
-    content: "Generation is in progress."
-  });
+  activeGenerationJobs.add(jobId);
 
-  // Fire-and-forget: the job record is the source of truth from here. The client polls it for
-  // live progress and the final result, so a long multi-chunk generation no longer depends on a
-  // single long-lived HTTP request staying open.
+  try {
+    await saveJob({
+      ...baseJob,
+      status: "generating",
+      completedChunks: 0,
+      totalChunks: 0,
+      progressMessage: "Preparing audio generation.",
+      content: "Generation is in progress."
+    });
+  } catch (error) {
+    activeGenerationJobs.delete(jobId);
+    throw error;
+  }
+
   void runGeneration({
     baseJob,
     effectiveInput,

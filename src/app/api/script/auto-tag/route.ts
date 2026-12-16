@@ -104,7 +104,7 @@ function buildAutoTagPrompt(plainScript: string): string {
     "STRICT RULES (MUST FOLLOW 100%):",
     "1. DO NOT change, add, delete, translate, correct, or rewrite ANY word, number, punctuation, or line break of the original text.",
     "2. ONLY insert tags from the allowed list below.",
-    "3. Keep tags tasteful and natural — do not over-tag every sentence. Use 1 emotion/delivery tag when tone shifts, and natural pause tags between key beats.",
+    "3. Place [emotion] and [delivery] tags ONLY at the start of a sentence or paragraph — NEVER in the middle of a sentence. Keep 2–4 consecutive sentences sharing the same emotion, never repeat the same emotion tag back-to-back, and use [pause] tags sparingly only at major dramatic beats (not after every sentence).",
     "4. Output ONLY the tagged script text. Do not include markdown code fences, explanations, or quotes.",
     "",
     "ALLOWED TAGS ONLY:",

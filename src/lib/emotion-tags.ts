@@ -433,13 +433,15 @@ export function hasInlineEmotionTags(script: string): boolean {
  * Splits a script containing optional [emotion], [delivery], [vocalization], and [pause Xs]
  * tags into chunks.
  * - Emotion/Delivery tags persist until changed (reset with [neutral]).
+ * - Identical consecutive emotion tags do not create redundant chunk splits.
  * - Vocalization tags are one-shot cues attached to the immediately following chunk
  *   (or to the preceding chunk as a trailing cue if placed at the very end).
  */
 export function splitTaggedScriptIntoChunks(
   script: string,
   maxCharacters: number,
-  defaultEmotion: VoiceEmotion = "neutral"
+  defaultEmotion: VoiceEmotion = "neutral",
+  hardMaxCharacters?: number
 ): TaggedScriptChunk[] {
   const normalized = script.replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];
@@ -448,12 +450,14 @@ export function splitTaggedScriptIntoChunks(
   let activeEmotion = normalizeVoiceEmotion(defaultEmotion);
   let activeExplicit = activeEmotion !== "neutral";
   let pendingVocalizations: VoiceVocalization[] = [];
+  let pendingSpan = "";
   let lastIndex = 0;
 
-  const pushTextSpan = (rawSpan: string) => {
-    const cleaned = rawSpan.trim();
+  const flushPendingSpan = () => {
+    const cleaned = pendingSpan.trim();
+    pendingSpan = "";
     if (!cleaned) return;
-    const pieces = splitScriptIntoChunks(cleaned, maxCharacters);
+    const pieces = splitScriptIntoChunks(cleaned, maxCharacters, hardMaxCharacters);
     for (let i = 0; i < pieces.length; i += 1) {
       const piece = pieces[i].trim();
       if (!piece) continue;
@@ -471,11 +475,11 @@ export function splitTaggedScriptIntoChunks(
   INLINE_TAG_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_TAG_REGEX.exec(normalized)) !== null) {
-    const preceding = normalized.slice(lastIndex, match.index);
-    pushTextSpan(preceding);
+    pendingSpan += normalized.slice(lastIndex, match.index);
 
     const fullInner = match[1].trim().toLowerCase().replace(/\s+/g, " ");
     if (fullInner.startsWith("pause") || fullInner === "short pause" || fullInner === "long pause") {
+      flushPendingSpan();
       const pauseMs = parsePauseTagMs(fullInner, match[2], match[3]);
       if (result.length > 0) {
         const last = result[result.length - 1];
@@ -484,20 +488,26 @@ export function splitTaggedScriptIntoChunks(
     } else {
       const vocalization = parseVoiceVocalization(fullInner);
       if (vocalization) {
+        flushPendingSpan();
         pendingVocalizations.push(vocalization);
       } else {
-        activeEmotion = normalizeVoiceEmotion(fullInner);
-        activeExplicit = activeEmotion !== "neutral";
+        const nextEmotion = normalizeVoiceEmotion(fullInner);
+        if (nextEmotion !== activeEmotion) {
+          flushPendingSpan();
+          activeEmotion = nextEmotion;
+          activeExplicit = activeEmotion !== "neutral";
+        } else if (pendingSpan.length > 0 && !/\s$/.test(pendingSpan)) {
+          pendingSpan += " ";
+        }
       }
     }
 
     lastIndex = match.index + match[0].length;
   }
 
-  pushTextSpan(normalized.slice(lastIndex));
+  pendingSpan += normalized.slice(lastIndex);
+  flushPendingSpan();
 
-  // If vocalization tag(s) appeared at the very end of the script with no following text,
-  // attach them as trailing vocalizations on the last chunk so they aren't lost.
   if (pendingVocalizations.length > 0 && result.length > 0) {
     const last = result[result.length - 1];
     last.trailingVocalizations = [...(last.trailingVocalizations ?? []), ...pendingVocalizations];

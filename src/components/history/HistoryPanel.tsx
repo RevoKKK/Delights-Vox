@@ -120,7 +120,10 @@ function HistoryAudioPlayer({ filename, version }: { filename: string; version?:
         ref={audioRef}
         preload="metadata"
         src={audioUrl}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+        onLoadedMetadata={(event) => {
+          event.currentTarget.playbackRate = playbackRate;
+          setDuration(event.currentTarget.duration);
+        }}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
         onEnded={() => setIsPlaying(false)}
       />

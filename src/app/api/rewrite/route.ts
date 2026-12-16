@@ -115,6 +115,8 @@ function buildPrompt(input: z.infer<typeof requestSchema>) {
         "Tagging rules for natural, high-consistency voice cloning:",
         "- Keep tagging balanced and restrained (roughly 1 emotion shift per 2–4 sentences or paragraph transition; do NOT tag every single sentence).",
         "- Start normal informative sections with [neutral] or leave them untagged so the cloned voice stays steady, and return to [neutral] after intense moments.",
+        "- Place [emotion] and [delivery] tags ONLY at the start of a sentence or paragraph — NEVER in the middle of a sentence.",
+        "- Do NOT insert [pause] tags after every sentence; only use them for deliberate dramatic beats or major topic transitions, and never repeat the same emotion tag back-to-back.",
         "- NEVER invent custom bracketed tags outside the allowlist (no [music], [SFX], [narrator], [scene], etc.).",
         "- Do not add headings, markdown, bullet points, or explanations."
       ].join("\n")
@@ -168,7 +170,7 @@ async function callGemini(input: z.infer<typeof requestSchema>) {
       generationConfig: {
         temperature: 0.45,
         topP: 0.9,
-        maxOutputTokens: 8192
+        maxOutputTokens: 16384
       }
     })
   });

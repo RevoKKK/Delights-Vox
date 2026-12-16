@@ -71,7 +71,8 @@ export function normalizeBurmeseScript(
     .normalize("NFC")
     .replace(/\r\n?/g, "\n")
     .replace(/[ \t]+/g, " ")
-    .replace(/ *([၊။]) */g, "$1 ")
+    .replace(/ *([၊။]) *(?![”"'’)\]}»』」])/g, "$1 ")
+    .replace(/ *([၊။]) +([”"'’)\]}»』」])/g, "$1$2 ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 

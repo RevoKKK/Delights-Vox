@@ -229,9 +229,19 @@ try {
 Write-Host "[OK] Saved splash logo: $LogoPng" -ForegroundColor Green
 Write-Host "[OK] Saved app icon:    $IconPath" -ForegroundColor Green
 
-# 2. Create / update Desktop and Start Menu shortcuts pointing to root launcher
-if (-not (Test-Path $LauncherVbs)) {
-    throw "Launcher not found at $LauncherVbs"
+# 2. Create / update Desktop and Start Menu shortcuts pointing directly to Delights-Voice-Clone.exe
+$LauncherExe = Join-Path $RepoRoot "Delights-Voice-Clone.exe"
+$LegacyVbs   = Join-Path $RepoRoot "scripts\legacy\Delights-Voice-Clone.vbs"
+$useExe      = Test-Path $LauncherExe
+
+if (-not $useExe) {
+    if (Test-Path $LauncherVbs) {
+        $fallbackVbs = $LauncherVbs
+    } elseif (Test-Path $LegacyVbs) {
+        $fallbackVbs = $LegacyVbs
+    } else {
+        throw "Launcher not found at $LauncherExe"
+    }
 }
 
 $desktopDir   = [Environment]::GetFolderPath("Desktop")
@@ -245,8 +255,13 @@ $wsh = New-Object -ComObject WScript.Shell
 try {
     foreach ($lnkPath in $targets) {
         $sc = $wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath       = "wscript.exe"
-        $sc.Arguments        = "`"$LauncherVbs`""
+        if ($useExe) {
+            $sc.TargetPath = $LauncherExe
+            $sc.Arguments  = ""
+        } else {
+            $sc.TargetPath = "wscript.exe"
+            $sc.Arguments  = "`"$fallbackVbs`""
+        }
         $sc.WorkingDirectory = $RepoRoot
         $sc.IconLocation     = "$IconPath,0"
         $sc.Description      = "$AppName Studio ($AppVersion)"

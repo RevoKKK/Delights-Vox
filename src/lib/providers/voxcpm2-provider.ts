@@ -28,7 +28,7 @@ import {
   type VoiceVocalization
 } from "../emotion-tags";
 import { ensureDataDirs, idStamp, outputsDir, safeJoin, sanitizeFilename } from "../file-utils";
-import { REMOTE_TTS_CHUNK_CHARACTERS } from "../script-limits";
+import { REMOTE_TTS_CHUNK_CHARACTERS, REMOTE_TTS_SENTENCE_MAX_CHARACTERS } from "../script-limits";
 import type { GenerateVoiceInput, GenerateVoiceResult, ReferenceAudioPayload } from "../types";
 import { appendGenerationLog } from "../storage/generation-log";
 import {
@@ -678,7 +678,12 @@ async function generateRemote(input: GenerateVoiceInput) {
   const baseEmotion = normalizeVoiceEmotion(input.emotion);
   const styleIntensity = normalizeStyleIntensity(input.styleIntensity);
   const consistencySeed = stableVoiceSeed(input, styleIntensity);
-  const taggedChunks = splitTaggedScriptIntoChunks(input.script, REMOTE_TTS_CHUNK_CHARACTERS, baseEmotion);
+  const taggedChunks = splitTaggedScriptIntoChunks(
+    input.script,
+    REMOTE_TTS_CHUNK_CHARACTERS,
+    baseEmotion,
+    REMOTE_TTS_SENTENCE_MAX_CHARACTERS
+  );
   if (taggedChunks.length === 0) {
     throw new RemoteProviderError("Empty script", {
       publicMessage: "Script is required."
@@ -1156,6 +1161,7 @@ async function generateRemote(input: GenerateVoiceInput) {
         chunkCount: taggedChunks.length,
         resumedChunks,
         chunkMaxCharacters: REMOTE_TTS_CHUNK_CHARACTERS,
+        chunkHardMaxCharacters: REMOTE_TTS_SENTENCE_MAX_CHARACTERS,
         deterministicChunks: isLocal,
         consistencySeed: isLocal ? consistencySeed : 0,
         consistencySelection: useDirectApi ? "emotion-aware-pace-pitch-f0-and-rms" : "emotion-aware-pace-and-rms",
