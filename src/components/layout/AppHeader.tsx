@@ -21,8 +21,8 @@ import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 type ActiveTab = "script" | "voiceover" | "history" | "storage";
 
 const APP_VERSION = `v${packageJson.version}`;
-const THEME_STORAGE_KEY = "delights-voice-theme";
-const SIDEBAR_STORAGE_KEY = "delights-sidebar-collapsed";
+const THEME_STORAGE_KEY = "delights-vox-theme";
+const SIDEBAR_STORAGE_KEY = "delights-vox-sidebar-collapsed";
 
 const navItems = [
   { key: "voiceover" as const, href: "/", label: "Voice Over", shortcut: "1", icon: Mic },
@@ -237,7 +237,7 @@ export function AppHeader() {
                   Delights Vox
                 </p>
                 <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-studio-accent">
-                  Voice Studio
+                  AI Voice Lab
                 </p>
               </div>
             )}

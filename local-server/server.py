@@ -1,5 +1,5 @@
 """
-Delights Voice Clone — local VoxCPM2 inference server.
+Delights Vox — local VoxCPM2 inference server.
 
 Runs as a separate process from the Next.js app on http://localhost:7860.
 Exposes BOTH:
@@ -47,7 +47,7 @@ if DEVICE not in {"auto", "cpu", "mps", "cuda"}:
 # Set VOXCPM_LOAD_DENOISER=0 in environment to disable if startup time/VRAM is tight.
 LOAD_DENOISER = os.environ.get("VOXCPM_LOAD_DENOISER", "1") not in ("0", "false", "no")
 
-TEMP_ROOT = os.path.join(tempfile.gettempdir(), "delights-voice-clone")
+TEMP_ROOT = os.path.join(tempfile.gettempdir(), "delights-vox")
 REF_CACHE_DIR = os.path.join(TEMP_ROOT, "references")
 GRADIO_OUT_DIR = os.path.join(TEMP_ROOT, "outputs")
 os.makedirs(REF_CACHE_DIR, exist_ok=True)
@@ -461,7 +461,7 @@ def generate(
 
 
 # --- Direct FastAPI app (bypasses Gradio SSE queue for local stability) ---
-app = FastAPI(title="Delights Voice Clone Local Server")
+app = FastAPI(title="Delights Vox Local Server")
 
 
 class ReferencePayload(BaseModel):
@@ -489,7 +489,7 @@ class DirectGeneratePayload(BaseModel):
 def api_health():
     return {
         "ok": True,
-        "app": "Delights Voice Clone",
+        "app": "Delights Vox",
         "direct_api": True,
         "device": str(model.tts_model.device),
         "denoiser_loaded": LOAD_DENOISER,

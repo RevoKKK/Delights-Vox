@@ -27,8 +27,8 @@ $PidFile        = Join-Path $RepoRoot "data\voxcpm-local.pid"
 $LogDir         = Join-Path $RepoRoot "data\logs"
 $ProfileDir     = Join-Path $RepoRoot "data\app-window-profile"
 $AssetsIconsDir = Join-Path $RepoRoot "public\assets\icons"
-$IconPath       = Join-Path $AssetsIconsDir "delights-voice.ico"
-$SplashPng      = Join-Path $AssetsIconsDir "delights-voice-logo.png"
+$IconPath       = Join-Path $AssetsIconsDir "delights-vox.ico"
+$SplashPng      = Join-Path $AssetsIconsDir "delights-vox-logo.png"
 $SourcePng      = Join-Path $AssetsIconsDir "app-icon.png"
 $StudioUrl      = "http://localhost:3000"
 
@@ -40,10 +40,10 @@ New-Item -ItemType Directory -Force -Path $AssetsIconsDir | Out-Null
 # Single-Instance Check: if already running, reopen Studio window
 # ------------------------------------------------------------------
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, "Local\DelightsVoiceCloneHost", [ref]$createdNew)
+$mutex = New-Object System.Threading.Mutex($true, "Local\DelightsVoxHost", [ref]$createdNew)
 if (-not $createdNew) {
     try {
-        $existingEvent = [System.Threading.EventWaitHandle]::OpenExisting("Local\DelightsVoiceCloneShow")
+        $existingEvent = [System.Threading.EventWaitHandle]::OpenExisting("Local\DelightsVoxShow")
         [void]$existingEvent.Set()
         $existingEvent.Dispose()
     } catch {}
@@ -54,7 +54,7 @@ if (-not $createdNew) {
 $showEvent = New-Object System.Threading.EventWaitHandle(
     $false,
     [System.Threading.EventResetMode]::AutoReset,
-    "Local\DelightsVoiceCloneShow"
+    "Local\DelightsVoxShow"
 )
 
 if ((-not (Test-Path $IconPath)) -or (-not (Test-Path $SplashPng))) {
@@ -65,8 +65,8 @@ if ((-not (Test-Path $IconPath)) -or (-not (Test-Path $SplashPng))) {
 }
 
 # Graceful fallback if legacy icons still sit in public\
-if (-not (Test-Path $IconPath))  { $legacy = Join-Path $RepoRoot "public\delights-voice.ico"; if (Test-Path $legacy) { $IconPath = $legacy } }
-if (-not (Test-Path $SplashPng)) { $legacy = Join-Path $RepoRoot "public\delights-voice-logo.png"; if (Test-Path $legacy) { $SplashPng = $legacy } }
+if (-not (Test-Path $IconPath))  { $legacy = Join-Path $RepoRoot "public\delights-vox.ico"; if (Test-Path $legacy) { $IconPath = $legacy } }
+if (-not (Test-Path $SplashPng)) { $legacy = Join-Path $RepoRoot "public\delights-vox-logo.png"; if (Test-Path $legacy) { $SplashPng = $legacy } }
 if (-not (Test-Path $SourcePng)) { $legacy = Join-Path $RepoRoot "public\app-icon.png"; if (Test-Path $legacy) { $SourcePng = $legacy } }
 
 $script:AppIcon = if (Test-Path $IconPath) {
@@ -347,7 +347,7 @@ $splash.Add_Paint({
     $verBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(100, 116, 139))
 
     $g.DrawString("Delights Vox", $titleFont, $titleBrush, 98, 35)
-    $g.DrawString("Voice Clone Studio", $subFont, $subBrush, 100, 63)
+    $g.DrawString("AI Voice Lab", $subFont, $subBrush, 100, 63)
     $g.DrawString($script:SplashStatus, $statFont, $statBrush, 28, 108)
 
     $rightFmt = New-Object System.Drawing.StringFormat

@@ -71,7 +71,7 @@ interface VoiceSessionSettings {
 }
 
 // Stored in sessionStorage so settings survive tab navigation but reset cleanly when app closes and reopens.
-const SESSION_SETTINGS_KEY = "delights-voice-session-v1";
+const SESSION_SETTINGS_KEY = "delights-vox-session-v1";
 
 function playCompletionChime() {
   try {

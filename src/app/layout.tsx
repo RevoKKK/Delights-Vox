@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 const themeInitScript = `
 (function() {
   try {
-    var saved = localStorage.getItem("delights-voice-theme");
+    var saved = localStorage.getItem("delights-vox-theme");
     var isLight = saved === "light";
     document.documentElement.classList.toggle("dark", !isLight);
     document.documentElement.style.colorScheme = isLight ? "light" : "dark";

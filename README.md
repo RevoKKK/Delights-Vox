@@ -193,7 +193,7 @@ Delights Vox/
     └── lib/                          # Sentence-first chunker, Burmese normalizer, audio mastering, providers
 ```
 
-> **Note for Developers:** Editing files inside `src/`, `local-server/`, or `scripts/*.ps1` does **not** require rebuilding `Delights-Vox.exe`. Only re-run `scripts/build-exe-launchers.ps1` if you edit `scripts/launcher/DelightsLauncher.cs` or replace `delights-voice.ico`.
+> **Note for Developers:** Editing files inside `src/`, `local-server/`, or `scripts/*.ps1` does **not** require rebuilding `Delights-Vox.exe`. Only re-run `scripts/build-exe-launchers.ps1` if you edit `scripts/launcher/DelightsLauncher.cs` or replace `delights-vox.ico`.
 
 ---
 

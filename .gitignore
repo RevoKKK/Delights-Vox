@@ -35,7 +35,7 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Local Delights Voice Clone runtime data (ignore all files and nested directories)
+# Local Delights Vox runtime data (ignore all files and nested directories)
 data/scripts/**
 data/jobs/**
 data/outputs/**

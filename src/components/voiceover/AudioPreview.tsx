@@ -85,7 +85,7 @@ export function AudioPreview({ result }: AudioPreviewProps) {
     if (!result) return;
     const link = document.createElement("a");
     link.href = result.audioUrl;
-    link.download = result.filename || "delights-voice.wav";
+    link.download = result.filename || "delights-vox.wav";
     document.body.appendChild(link);
     link.click();
     link.remove();

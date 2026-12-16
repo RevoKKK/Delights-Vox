@@ -161,7 +161,7 @@ export function NativeAppBridge() {
             onClick={handleConfirmExit}
             className="rounded-xl bg-[#00AEB7] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#06B6D4] disabled:opacity-60"
           >
-            {isClosing ? "Closing..." : "Exit Studio"}
+            {isClosing ? "Closing..." : "Exit"}
           </button>
         </div>
       </div>

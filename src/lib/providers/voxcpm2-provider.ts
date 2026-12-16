@@ -140,7 +140,7 @@ function resolveExtraGenerateParams(
 }
 
 function stableVoiceSeed(input: GenerateVoiceInput, intensity: StyleIntensity) {
-  const identity = input.referenceAudio?.dataUrl || input.voiceDescription?.trim() || "delights-voice";
+  const identity = input.referenceAudio?.dataUrl || input.voiceDescription?.trim() || "delights-vox";
   const controls = `${input.cloneMode || "high_fidelity"}|${resolveCloneStrength(input)}|${normalizeVoiceEmotion(input.emotion)}|${intensity}|${input.speed}`;
   const digest = createHash("sha256").update(identity).update(controls).digest();
   return digest.readUInt32BE(0) & 0x7fffffff;
@@ -156,7 +156,7 @@ function buildCheckpointKey(
   seed: number,
   intensity: StyleIntensity
 ) {
-  const identity = input.referenceAudio?.dataUrl || input.voiceDescription?.trim() || "delights-voice";
+  const identity = input.referenceAudio?.dataUrl || input.voiceDescription?.trim() || "delights-vox";
   const serializedChunks = chunks
     .map(
       (chunk) =>

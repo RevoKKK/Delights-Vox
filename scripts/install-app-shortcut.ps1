@@ -24,8 +24,8 @@ $RepoRoot       = Split-Path -Parent $ScriptDir
 $AssetsIconsDir = Join-Path $RepoRoot "public\assets\icons"
 $SourcePng      = Join-Path $AssetsIconsDir "app-icon.png"
 $LegacySource   = Join-Path $RepoRoot "public\app-icon.png"
-$LogoPng        = Join-Path $AssetsIconsDir "delights-voice-logo.png"
-$IconPath       = Join-Path $AssetsIconsDir "delights-voice.ico"
+$LogoPng        = Join-Path $AssetsIconsDir "delights-vox-logo.png"
+$IconPath       = Join-Path $AssetsIconsDir "delights-vox.ico"
 $LauncherVbs    = Join-Path $RepoRoot "Delights-Voice-Clone.vbs"
 
 New-Item -ItemType Directory -Force -Path $AssetsIconsDir | Out-Null
@@ -277,4 +277,4 @@ try {
 } catch {}
 
 Write-Host ""
-Write-Host "Done! Desktop & Start Menu shortcuts now use public\assets\icons\delights-voice.ico." -ForegroundColor Cyan
+Write-Host "Done! Desktop & Start Menu shortcuts now use public\assets\icons\delights-vox.ico." -ForegroundColor Cyan

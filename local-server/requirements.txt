@@ -1,6 +1,6 @@
 # VoxCPM2 local inference server.
 # Needs Python 3.10-3.12 (3.13+ is NOT supported by the voxcpm / torch stack).
-# Note: PyTorch (torch / torchaudio) with the matching CUDA wheel is installed first by Setup-Delights-Voice.bat.
+# Note: PyTorch (torch / torchaudio) with the matching CUDA wheel is installed first by Delights-Vox.exe --setup.
 voxcpm==2.0.3
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0

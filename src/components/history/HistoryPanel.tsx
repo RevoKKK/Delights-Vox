@@ -104,7 +104,7 @@ function HistoryAudioPlayer({ filename, version }: { filename: string; version?:
   function handleDownload() {
     const link = document.createElement("a");
     link.href = audioUrl;
-    link.download = filename || "delights-voice.wav";
+    link.download = filename || "delights-vox.wav";
     document.body.appendChild(link);
     link.click();
     link.remove();

@@ -148,7 +148,7 @@ namespace DelightsLauncher
             Controls.Add(cancelBtn);
 
             Button exitBtn = new Button();
-            exitBtn.Text = "Exit Studio";
+            exitBtn.Text = "Exit";
             exitBtn.FlatStyle = FlatStyle.Flat;
             exitBtn.FlatAppearance.BorderSize = 0;
             exitBtn.FlatAppearance.MouseOverBackColor = accentTealHover;
@@ -516,7 +516,9 @@ namespace DelightsLauncher
                 string userDataFolder = Path.Combine(repoRoot, "data", "webview2-profile");
                 Directory.CreateDirectory(userDataFolder);
 
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, null);
+                CoreWebView2EnvironmentOptions envOpts = new CoreWebView2EnvironmentOptions();
+                envOpts.AdditionalBrowserArguments = "--disable-features=ElasticOverscroll,OverscrollHistoryNavigation";
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
                 await webView.EnsureCoreWebView2Async(env);
 
                 ConfigureWebView(webView.CoreWebView2);
@@ -643,6 +645,9 @@ namespace DelightsLauncher
             {
                 bool isLight = msg.Contains("\"light\"");
                 NativeWin32.SetDarkTitleBar(Handle, !isLight);
+                Color themeBg = isLight ? Color.FromArgb(245, 247, 251) : Color.FromArgb(10, 13, 20);
+                BackColor = themeBg;
+                if (webView != null) { webView.DefaultBackgroundColor = themeBg; }
             }
         }
 
@@ -1148,7 +1153,7 @@ namespace DelightsLauncher
 
             string repoRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
             string setupRunner = Path.Combine(repoRoot, "scripts", "run-first-setup.ps1");
-            string iconPath = Path.Combine(repoRoot, "public", "assets", "icons", "delights-voice.ico");
+            string iconPath = Path.Combine(repoRoot, "public", "assets", "icons", "delights-vox.ico");
 
             webViewDirGlobal = Path.Combine(repoRoot, "scripts", "launcher", "webview2");
             AppDomain.CurrentDomain.AssemblyResolve += ResolveWebViewAssembly;

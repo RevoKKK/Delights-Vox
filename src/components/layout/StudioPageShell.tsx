@@ -40,7 +40,7 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
   const isLocalStandby = engineStatus.phase === "offline" && engineStatus.backend === "local";
 
   return (
-    <div className="flex min-h-screen w-full flex-col lg:flex-row">
+    <div className="flex min-h-screen w-full flex-col overflow-x-clip lg:flex-row">
       <AppHeader />
 
       <main className="min-w-0 flex-1">

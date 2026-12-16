@@ -207,7 +207,7 @@ if ($nodeMajor -lt 20) {
     $installed = Try-WingetInstall "OpenJS.NodeJS.LTS" "Node.js LTS"
     $nodeMajor = Get-NodeMajorVersion
     if (-not $installed -or $nodeMajor -lt 20) {
-        Write-Err "Node.js v20+ is required. Download from https://nodejs.org/ and re-run Setup-Delights-Voice.bat."
+        Write-Err "Node.js v20+ is required. Download from https://nodejs.org/ and re-run Delights-Vox.exe --setup."
         exit 1
     }
 }
@@ -223,7 +223,7 @@ if (-not $pyInfo) {
     $installed = Try-WingetInstall "Python.Python.3.12" "Python 3.12"
     $pyInfo = Find-CompatiblePython
     if (-not $installed -or -not $pyInfo) {
-        Write-Err "Python 3.10 - 3.12 is required. Install Python 3.12 from https://www.python.org/downloads/ (check 'Add python.exe to PATH') and re-run Setup-Delights-Voice.bat."
+        Write-Err "Python 3.10 - 3.12 is required. Install Python 3.12 from https://www.python.org/downloads/ (check 'Add python.exe to PATH') and re-run Delights-Vox.exe --setup."
         exit 1
     }
 }
@@ -368,7 +368,7 @@ Write-Host "============================================================" -Foreg
 Write-Host "  Setup Complete! Delights Vox is ready." -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  PyTorch : $verifyOut" -ForegroundColor White
-Write-Host "  Launch  : Double-click Delights-Voice-Clone.vbs" -ForegroundColor Cyan
-Write-Host "  Stop    : Double-click Stop-Delights-Voice.vbs" -ForegroundColor Cyan
+Write-Host "  Launch  : Double-click Delights-Vox.exe" -ForegroundColor Cyan
+Write-Host "  Stop    : Double-click Delights-Vox.exe --stop" -ForegroundColor Cyan
 Write-Host "  Note    : First launch will download openbmb/VoxCPM2 weights (~2 GB)." -ForegroundColor Gray
 Write-Host ""

@@ -141,7 +141,7 @@ needs_rebuild() {
 }
 
 run_first_setup() {
-  step "Welcome to Delights Voice Clone — First-Time Setup"
+  step "Welcome to Delights Vox — First-Time Setup"
   echo "  1) Fast Setup — Online (Hugging Face) [~1-2 min, no GPU required]"
   echo "  2) Full Setup — Local Engine (Python/VoxCPM2) + Online (HF)"
   echo "  3) Cancel"
@@ -214,7 +214,7 @@ done
 
 if [ "$FORCE_STOP" -eq 1 ]; then
   stop_servers
-  ok "Delights Voice Clone stopped and GPU/memory released."
+  ok "Delights Vox stopped and GPU/memory released."
   exit 0
 fi
 
@@ -223,7 +223,7 @@ NEEDS_NPM_INSTALL=0
 if [ "$FORCE_SETUP" -eq 1 ] || [ ! -f "$NEXT_BIN" ] || [ ! -f "$BUILD_ID" ]; then
   run_first_setup
 elif [ "$FORCE_REBUILD" -eq 1 ] || needs_rebuild; then
-  step "Code Changes Detected — Rebuilding Delights Voice Clone"
+  step "Code Changes Detected — Rebuilding Delights Vox"
   ensure_node
   kill_port 3000
   if [ "$NEEDS_NPM_INSTALL" -eq 1 ]; then
@@ -241,13 +241,13 @@ kill_port 3000
 
 cleanup() {
   echo ""
-  info "Shutting down Delights Voice Clone servers..."
+  info "Shutting down Delights Vox servers..."
   stop_servers
   ok "Stopped cleanly."
 }
 trap cleanup EXIT INT TERM
 
-step "Starting Delights Voice Clone at $APP_URL"
+step "Starting Delights Vox at $APP_URL"
 info "Press Ctrl+C or close this terminal window to stop all servers cleanly."
 
 open_browser_when_ready
