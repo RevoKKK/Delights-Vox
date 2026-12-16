@@ -4,10 +4,10 @@
 
 :root {
   color-scheme: light;
-  --studio-ink: 245 247 251;
+  --studio-ink: 246 248 252;
   --studio-panel: 255 255 255;
-  --studio-panel-soft: 241 245 249;
-  --studio-border: 221 228 238;
+  --studio-panel-soft: 239 243 249;
+  --studio-border: 220 227 238;
   --studio-text: 15 23 42;
   --studio-muted: 100 116 139;
   --studio-accent: 0 174 183;
@@ -17,10 +17,10 @@
 
 html.dark {
   color-scheme: dark;
-  --studio-ink: 10 13 20;
-  --studio-panel: 18 23 34;
-  --studio-panel-soft: 24 31 46;
-  --studio-border: 38 48 68;
+  --studio-ink: 14 20 32;
+  --studio-panel: 21 29 45;
+  --studio-panel-soft: 28 38 58;
+  --studio-border: 42 54 78;
   --studio-text: 241 245 249;
   --studio-muted: 148 163 184;
   --studio-accent: 0 174 183;
@@ -264,29 +264,26 @@ html.dark input[type="range"]::-moz-range-thumb {
   }
 
 .studio-sidebar-bg {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 253, 0.96) 100%);
-    border-right: 1px solid rgba(15, 23, 42, 0.07);
-    box-shadow: 1px 0 0 rgba(15, 23, 42, 0.03), 10px 0 28px -14px rgba(15, 23, 42, 0.08);
-    backdrop-filter: blur(12px);
+    background: linear-gradient(180deg, #eef2f8 0%, #e9eef6 100%);
+    border-right: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.65);
   }
 
   html.dark .studio-sidebar-bg {
-    background: linear-gradient(180deg, #0d121d 0%, #090d16 100%);
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: 1px 0 0 rgba(255, 255, 255, 0.025), 14px 0 36px -10px rgba(0, 0, 0, 0.6);
+    background: linear-gradient(180deg, #0a0f1a 0%, #090d16 100%);
+    border-right: 1px solid rgba(148, 163, 184, 0.1);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.025);
   }
 
   .studio-topbar-bg {
-    background-color: rgba(255, 255, 255, 0.9);
-    border-bottom: 1px solid rgba(15, 23, 42, 0.07);
-    box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.08);
+    background-color: rgba(238, 242, 248, 0.92);
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
     backdrop-filter: blur(12px);
   }
 
   html.dark .studio-topbar-bg {
-    background-color: rgba(13, 18, 29, 0.94);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.55);
+    background-color: rgba(10, 15, 26, 0.94);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.1);
   }
 
   .studio-sidebar-divider {

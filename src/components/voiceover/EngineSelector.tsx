@@ -103,7 +103,14 @@ export function EngineSelector() {
 
   const isLocalActive = endpointSettings.mode === "local";
   const isOnlineActive = endpointSettings.mode === "online";
-  const isLocalHealth = isLocalEndpointUrl(providerHealth?.baseUrl);
+  const isLocalHealth =
+    providerHealth?.backend === "local"
+      ? true
+      : providerHealth?.backend === "huggingface-space"
+        ? false
+        : providerHealth?.baseUrl
+          ? isLocalEndpointUrl(providerHealth.baseUrl)
+          : isLocalActive;
 
   const badgeText = providerHealthLoading
     ? "Checking..."
@@ -183,12 +190,6 @@ export function EngineSelector() {
         >
           <Cpu size={13} />
           <span>Local GPU</span>
-          {isLocalActive && providerHealth?.ok && (
-            <span
-              aria-label="Active backend"
-              className={`h-1.5 w-1.5 rounded-full ${selectedTab === "local" ? "bg-white" : "bg-emerald-400"}`}
-            />
-          )}
         </button>
         <button
           type="button"
@@ -201,12 +202,6 @@ export function EngineSelector() {
         >
           <Cloud size={13} />
           <span>Online (HF)</span>
-          {isOnlineActive && providerHealth?.ok && (
-            <span
-              aria-label="Active backend"
-              className={`h-1.5 w-1.5 rounded-full ${selectedTab === "online" ? "bg-white" : "bg-emerald-400"}`}
-            />
-          )}
         </button>
       </div>
 

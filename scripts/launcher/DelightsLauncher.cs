@@ -432,7 +432,7 @@ namespace DelightsLauncher
             webView = new WebView2();
             webView.Dock = DockStyle.Fill;
             webView.Visible = false;
-            webView.DefaultBackgroundColor = Color.FromArgb(10, 13, 20);
+            webView.DefaultBackgroundColor = Color.FromArgb(14, 20, 32);
             Controls.Add(webView);
             splashPanel.BringToFront();
 
@@ -618,8 +618,72 @@ namespace DelightsLauncher
                 }
             };
 
+            // Native desktop Save As dialog — suppresses Chromium browser download bar completely
+            core.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs args)
+            {
+                args.Handled = true;
+                string suggested = Path.GetFileName(args.ResultFilePath ?? "");
+                if (string.IsNullOrWhiteSpace(suggested)) suggested = "delights-vox.wav";
+                string ext = Path.GetExtension(suggested).ToLowerInvariant();
+
+                CoreWebView2Deferral deferral = args.GetDeferral();
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    try
+                    {
+                        using (SaveFileDialog dlg = new SaveFileDialog())
+                        {
+                            dlg.Title = "Save File — Delights Vox";
+                            dlg.FileName = suggested;
+                            dlg.OverwritePrompt = true;
+                            dlg.AddExtension = true;
+                            if (!string.IsNullOrWhiteSpace(lastSaveDirectory) && Directory.Exists(lastSaveDirectory))
+                            {
+                                dlg.InitialDirectory = lastSaveDirectory;
+                            }
+
+                            if (ext == ".srt")
+                            {
+                                dlg.Filter = "SubRip Subtitle (*.srt)|*.srt|All Files (*.*)|*.*";
+                                dlg.DefaultExt = "srt";
+                            }
+                            else if (ext == ".wav")
+                            {
+                                dlg.Filter = "WAV Audio (*.wav)|*.wav|All Files (*.*)|*.*";
+                                dlg.DefaultExt = "wav";
+                            }
+                            else
+                            {
+                                dlg.Filter = "All Files (*.*)|*.*";
+                            }
+
+                            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.FileName))
+                            {
+                                args.ResultFilePath = dlg.FileName;
+                                string chosenDir = Path.GetDirectoryName(dlg.FileName);
+                                if (!string.IsNullOrWhiteSpace(chosenDir)) lastSaveDirectory = chosenDir;
+                            }
+                            else
+                            {
+                                args.Cancel = true;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        args.Cancel = true;
+                    }
+                    finally
+                    {
+                        deferral.Complete();
+                    }
+                });
+            };
+
             core.WebMessageReceived += OnWebMessageReceived;
         }
+
+        private string lastSaveDirectory = "";
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
@@ -645,7 +709,7 @@ namespace DelightsLauncher
             {
                 bool isLight = msg.Contains("\"light\"");
                 NativeWin32.SetDarkTitleBar(Handle, !isLight);
-                Color themeBg = isLight ? Color.FromArgb(245, 247, 251) : Color.FromArgb(10, 13, 20);
+                Color themeBg = isLight ? Color.FromArgb(246, 248, 252) : Color.FromArgb(14, 20, 32);
                 BackColor = themeBg;
                 if (webView != null) { webView.DefaultBackgroundColor = themeBg; }
             }

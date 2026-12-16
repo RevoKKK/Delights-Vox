@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Clock3,
   Download,
-  ExternalLink,
   Layers,
   Pause,
   Play,
@@ -109,18 +108,14 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
     link.remove();
   }
 
-  function handleDownloadSrt() {
+  function handleDownloadSrt(preset: "youtube" | "tiktok") {
     if (!jobId) return;
     const link = document.createElement("a");
-    link.href = `/api/history/${encodeURIComponent(jobId)}/srt`;
-    link.download = `${(filename || "delights-vox").replace(/\.[^.]+$/, "")}.srt`;
+    link.href = `/api/history/${encodeURIComponent(jobId)}/srt?preset=${preset}`;
+    link.download = `${(filename || "delights-vox").replace(/\.[^.]+$/, "")}_${preset}.srt`;
     document.body.appendChild(link);
     link.click();
     link.remove();
-  }
-
-  function handleOpen() {
-    window.open(audioUrl, "_blank", "noopener,noreferrer");
   }
 
   return (
@@ -213,24 +208,27 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
               Download
             </button>
             {jobId && (
-              <button
-                type="button"
-                onClick={handleDownloadSrt}
-                className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
-                title="Download synced SRT subtitles"
-              >
-                <FileText size={13} />
-                SRT
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSrt("youtube")}
+                  className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                  title="Download YouTube (16:9) Myanmar-optimized SRT subtitles"
+                >
+                  <FileText size={13} />
+                  YT SRT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSrt("tiktok")}
+                  className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                  title="Download TikTok / Shorts (9:16) Myanmar-optimized SRT subtitles"
+                >
+                  <FileText size={13} />
+                  TikTok SRT
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              onClick={handleOpen}
-              className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60"
-            >
-              <ExternalLink size={13} />
-              Open
-            </button>
           </div>
         </div>
       </div>

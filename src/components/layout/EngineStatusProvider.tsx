@@ -89,7 +89,7 @@ export const DEFAULT_LOCAL_URL = "http://localhost:7860";
 export const DEFAULT_HF_SPACE_URL = "https://openbmb-voxcpm-demo.hf.space";
 
 export function isLocalEndpointUrl(url?: string) {
-  return Boolean(url && /localhost|127\.0\.0\.1|0\.0\.0\.0|[::1]/.test(url));
+  return Boolean(url && /localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]/.test(url));
 }
 
 const EngineStatusContext = createContext<EngineStatusContextValue | null>(null);
