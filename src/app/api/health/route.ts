@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export async function GET() {
   return NextResponse.json({
     ok: true,
-    service: "thalika",
+    service: "delights-voice-clone",
     storage: "markdown-local",
     runtime: "nextjs-node"
   });

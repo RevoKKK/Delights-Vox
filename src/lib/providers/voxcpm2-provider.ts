@@ -182,7 +182,7 @@ function buildCheckpointKey(
 }
 
 function keepRawOutput() {
-  const value = process.env.THALIKA_KEEP_RAW_OUTPUT?.trim().toLowerCase();
+  const value = process.env.DELIGHTS_KEEP_RAW_OUTPUT?.trim().toLowerCase();
   return value === "1" || value === "true" || value === "yes";
 }
 
