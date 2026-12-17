@@ -85,3 +85,52 @@ export function idStamp(date = new Date()) {
     date.getHours()
   )}${pad(date.getMinutes())}${pad(date.getSeconds())}_${Math.random().toString(36).slice(2, 7)}`;
 }
+
+export async function atomicWriteFile(filePath: string, data: string | Buffer) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+  try {
+    if (typeof data === "string") {
+      await fs.writeFile(tempPath, data, "utf8");
+    } else {
+      await fs.writeFile(tempPath, data);
+    }
+    await fs.rename(tempPath, filePath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+let lastCheckpointPruneAt = 0;
+
+export async function pruneStaleCheckpoints(maxAgeDays = 7): Promise<number> {
+  const now = Date.now();
+  if (now - lastCheckpointPruneAt < 60 * 60 * 1000) return 0;
+  lastCheckpointPruneAt = now;
+
+  const checkpointsDir = path.join(dataDir, "checkpoints");
+  const maxAgeMs = Math.max(1, maxAgeDays) * 24 * 60 * 60 * 1000;
+  let removed = 0;
+
+  try {
+    const entries = await fs.readdir(checkpointsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dirPath = path.join(checkpointsDir, entry.name);
+      try {
+        const stat = await fs.stat(dirPath);
+        if (now - stat.mtimeMs > maxAgeMs) {
+          await fs.rm(dirPath, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // Ignore individual entry stat/rm failures
+      }
+    }
+  } catch {
+    // Checkpoints directory does not exist yet
+  }
+
+  return removed;
+}

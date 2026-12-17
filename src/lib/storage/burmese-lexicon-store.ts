@@ -39,7 +39,9 @@ const emptyLexicon: BurmeseLexiconFile = { revision: "builtin", entries: [] };
 export async function readBurmeseLexicon(): Promise<BurmeseLexiconFile> {
   await ensureDataDirs();
   try {
-    const parsed = JSON.parse(await fs.readFile(burmeseLexiconFile, "utf8")) as BurmeseLexiconFile;
+    const raw = await fs.readFile(burmeseLexiconFile, "utf8");
+    if (!raw.trim()) return emptyLexicon;
+    const parsed = JSON.parse(raw) as BurmeseLexiconFile;
     return {
       revision: parsed.revision || "builtin",
       entries: Array.isArray(parsed.entries) ? parsed.entries : []
@@ -52,10 +54,20 @@ export async function readBurmeseLexicon(): Promise<BurmeseLexiconFile> {
 
 export async function writeBurmeseLexicon(entries: BurmeseLexiconEntry[]): Promise<BurmeseLexiconFile> {
   await ensureDataDirs();
-  const lexicon: BurmeseLexiconFile = { revision: `lexicon_${idStamp()}`, entries };
-  const temporaryPath = `${burmeseLexiconFile}.tmp`;
-  await fs.writeFile(temporaryPath, `${JSON.stringify(lexicon, null, 2)}\n`, "utf8");
-  await fs.rename(temporaryPath, burmeseLexiconFile);
+  const cleanedEntries = entries.map((entry) => ({
+    source: entry.source.trim(),
+    spoken: entry.spoken.trim(),
+    ...(entry.note?.trim() ? { note: entry.note.trim() } : {})
+  }));
+  const lexicon: BurmeseLexiconFile = { revision: `lexicon_${idStamp()}`, entries: cleanedEntries };
+  const temporaryPath = `${burmeseLexiconFile}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+  try {
+    await fs.writeFile(temporaryPath, `${JSON.stringify(lexicon, null, 2)}\n`, "utf8");
+    await fs.rename(temporaryPath, burmeseLexiconFile);
+  } catch (error) {
+    await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return lexicon;
 }
 

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ensureDataDirs, idStamp, localIsoString, profilesDir, safeJoin, sanitizeFilename } from "../file-utils";
+import { atomicWriteFile, ensureDataDirs, idStamp, localIsoString, profilesDir, safeJoin, sanitizeFilename } from "../file-utils";
 import type { ReferenceAudioPayload, ReferenceQualityReport, VoiceProfileSummary } from "../types";
 
 interface VoiceProfileRecord extends VoiceProfileSummary {
@@ -59,8 +59,8 @@ export async function createVoiceProfile(input: {
     preferredNormalizeText: input.preferredNormalizeText ?? true,
     createdAt
   };
-  await fs.writeFile(safeJoin(profilesDir, audioFile), decodeAudio(input.referenceAudio));
-  await fs.writeFile(profileMetadataPath(id), `${JSON.stringify(profile, null, 2)}\n`, "utf8");
+  await atomicWriteFile(safeJoin(profilesDir, audioFile), decodeAudio(input.referenceAudio));
+  await atomicWriteFile(profileMetadataPath(id), `${JSON.stringify(profile, null, 2)}\n`);
   return publicProfile(profile);
 }
 

@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { ensureDataDirs, localIsoString, reviewsDir, safeJoin } from "../file-utils";
+import { atomicWriteFile, ensureDataDirs, localIsoString, reviewsDir, safeJoin } from "../file-utils";
 import { parseMarkdown, serializeMarkdown, toNumber } from "../markdown-utils";
 import type { ListeningReview } from "../types";
 
@@ -12,7 +12,7 @@ export async function saveListeningReview(input: Omit<ListeningReview, "overallS
   await ensureDataDirs();
   const overallScore = Math.round(((input.speakerSimilarity + input.burmesePronunciation + input.naturalness + input.noise) / 4) * 20);
   const review: ListeningReview = { ...input, overallScore, updatedAt: localIsoString() };
-  await fs.writeFile(
+  await atomicWriteFile(
     reviewPath(input.jobId),
     serializeMarkdown(
       {
@@ -27,8 +27,7 @@ export async function saveListeningReview(input: Omit<ListeningReview, "overallS
         updatedAt: review.updatedAt
       },
       input.notes || "Human listening QA review."
-    ),
-    "utf8"
+    )
   );
   return review;
 }

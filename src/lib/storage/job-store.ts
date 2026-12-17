@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
-import { ensureDataDirs, idStamp, localIsoString, readMarkdownFiles, safeJoin, jobsDir, outputsDir } from "../file-utils";
+import { atomicWriteFile, ensureDataDirs, idStamp, localIsoString, readMarkdownFiles, safeJoin, jobsDir, outputsDir } from "../file-utils";
 import { parseMarkdown, serializeMarkdown, toNumber } from "../markdown-utils";
-import type { JobRecord, OutputFormat, VoiceEmotion } from "../types";
+import type { JobRecord, LoudnessTarget, OutputFormat, VoiceEmotion } from "../types";
 import { deleteJobChunkBundle } from "./job-chunk-store";
 import { deleteListeningReview, readListeningReview } from "./listening-review-store";
 
@@ -24,6 +24,7 @@ export async function saveJob(record: Omit<JobRecord, "createdAt"> & { createdAt
       format: job.format,
       speed: job.speed,
       emotion: job.emotion,
+      loudnessTarget: job.loudnessTarget,
       status: job.status,
       audioFile: job.audioFile,
       rawAudioFile: job.rawAudioFile,
@@ -41,7 +42,7 @@ export async function saveJob(record: Omit<JobRecord, "createdAt"> & { createdAt
     job.content
   );
 
-  await fs.writeFile(safeJoin(jobsDir, `${job.id}.md`), markdown, "utf8");
+  await atomicWriteFile(safeJoin(jobsDir, `${job.id}.md`), markdown);
   return job;
 }
 
@@ -55,6 +56,12 @@ function jobFromMarkdown(content: string, fallbackId = ""): JobRecord {
     format: (parsed.frontmatter.format || "wav") as OutputFormat,
     speed: toNumber(parsed.frontmatter.speed, 1),
     emotion: (parsed.frontmatter.emotion || "neutral") as VoiceEmotion,
+    loudnessTarget:
+      parsed.frontmatter.loudnessTarget === "youtube" ||
+      parsed.frontmatter.loudnessTarget === "podcast" ||
+      parsed.frontmatter.loudnessTarget === "raw"
+        ? (parsed.frontmatter.loudnessTarget as LoudnessTarget)
+        : undefined,
     status: parsed.frontmatter.status === "failed" ? "failed" : parsed.frontmatter.status === "generating" ? "generating" : "completed",
     audioFile: parsed.frontmatter.audioFile,
     rawAudioFile: parsed.frontmatter.rawAudioFile,
@@ -84,7 +91,25 @@ export async function getJob(jobId: string): Promise<JobRecord | undefined> {
   }
 }
 
-export async function listJobs(limit = 20) {
+export async function renameJob(jobId: string, nextTitle: string): Promise<JobRecord> {
+  await ensureDataDirs();
+  if (!/^job_[a-zA-Z0-9_-]+$/.test(jobId)) {
+    throw new Error("Invalid job id");
+  }
+  const cleanTitle = nextTitle.trim();
+  if (!cleanTitle || cleanTitle.length > 100) {
+    throw new Error("Title must be between 1 and 100 characters");
+  }
+  const existing = await getJob(jobId);
+  if (!existing) {
+    const err = new Error("History item not found") as NodeJS.ErrnoException;
+    err.code = "ENOENT";
+    throw err;
+  }
+  return saveJob({ ...existing, title: cleanTitle });
+}
+
+export async function listJobs(limit = 100) {
   const files = await readMarkdownFiles(jobsDir);
   const jobs = files
     .map(({ content }) => jobFromMarkdown(content))

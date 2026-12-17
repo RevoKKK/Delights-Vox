@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ensureDataDirs, memoryFile } from "../file-utils";
+import { atomicWriteFile, ensureDataDirs, memoryFile } from "../file-utils";
 
 const voiceOverDraftFile = path.join(path.dirname(memoryFile), "voice-over-draft.json");
 
@@ -17,7 +17,7 @@ export async function saveVoiceOverDraft(input: { title?: string; script: string
     script: input.script.trim(),
     createdAt: new Date().toISOString()
   };
-  await fs.writeFile(voiceOverDraftFile, JSON.stringify(draft, null, 2), "utf8");
+  await atomicWriteFile(voiceOverDraftFile, JSON.stringify(draft, null, 2));
   return draft;
 }
 

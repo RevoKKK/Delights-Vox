@@ -1,5 +1,5 @@
 import { stripInlineEmotionTags } from "@/lib/emotion-tags";
-import { localIsoString } from "@/lib/file-utils";
+import { localIsoString, pruneStaleCheckpoints } from "@/lib/file-utils";
 import { detectScriptLanguage } from "@/lib/language-utils";
 import { normalizeBurmeseScript } from "@/lib/burmese-normalizer";
 import { preflightProvider } from "@/lib/provider-capabilities";
@@ -42,6 +42,10 @@ const activeJobControllers =
 
 export function isGenerationJobActive(jobId: string): boolean {
   return activeGenerationJobs.has(jobId);
+}
+
+export function getActiveGenerationJobIds(): string[] {
+  return Array.from(activeGenerationJobs);
 }
 
 export function cancelGenerationJob(jobId: string): boolean {
@@ -196,6 +200,7 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
     format: effectiveInput.format,
     speed: effectiveInput.speed,
     emotion: effectiveInput.emotion,
+    loudnessTarget: effectiveInput.loudnessTarget ?? "youtube",
     voiceProfileId: effectiveInput.voiceProfileId,
     lexiconRevision: effectiveInput.lexiconRevision,
     normalizationChanges,
@@ -204,6 +209,7 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
     createdAt
   };
 
+  void pruneStaleCheckpoints(7).catch(() => undefined);
   activeGenerationJobs.add(jobId);
 
   try {

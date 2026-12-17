@@ -11,6 +11,7 @@ const COMBINING_MARK = /\p{M}/u;
 // MYANMAR SIGN VIRAMA: invisibly subjoins the FOLLOWING consonant into the current cluster.
 const VIRAMA = "္";
 const ASCII_LETTER = /[A-Za-z]/;
+const ASCII_ALNUM = /[A-Za-z0-9]/;
 
 // Private-Use Area sentinels for inline tag placeholders (contains zero digits, Latin, or Burmese chars).
 const TAG_START = "\uE000";
@@ -81,13 +82,16 @@ export function normalizeBurmeseScript(
   let normalizedScript = masked;
 
   // 2. Apply local pronunciation lexicon first so custom entries (e.g. 5G, MP3, AI) take priority.
-  const orderedEntries = [...entries].sort((a, b) => b.source.length - a.source.length);
+  const orderedEntries = [...entries].sort((a, b) => b.source.trim().length - a.source.trim().length);
   for (const entry of orderedEntries) {
-    const source = entry.source.normalize("NFC");
-    if (!source) continue;
-    const startsWithAscii = ASCII_LETTER.test(source[0]);
-    const endsWithAscii = ASCII_LETTER.test(source[source.length - 1]);
-    const matcher = new RegExp(escapeRegExp(source), "gu");
+    const source = entry.source.trim().normalize("NFC");
+    const spoken = entry.spoken.trim();
+    if (!source || !spoken) continue;
+
+    const startsWithAlnum = ASCII_ALNUM.test(source[0]);
+    const endsWithAlnum = ASCII_ALNUM.test(source[source.length - 1]);
+    const hasAsciiLetter = ASCII_LETTER.test(source);
+    const matcher = new RegExp(escapeRegExp(source), hasAsciiLetter ? "giu" : "gu");
     let applied = false;
 
     const updated = normalizedScript.replace(matcher, (match: string, offset: number, full: string) => {
@@ -99,20 +103,20 @@ export function normalizeBurmeseScript(
       const endsMidCluster = COMBINING_MARK.test(after);
       if (startsMidCluster || endsMidCluster) return match;
 
-      // Never replace an ASCII abbreviation inside another Latin word (e.g. "AI" inside "MAIN").
-      if (startsWithAscii && ASCII_LETTER.test(before)) return match;
-      if (endsWithAscii && ASCII_LETTER.test(after)) return match;
+      // Never replace an ASCII/numeric term inside another Latin/numeric token (e.g. "AI" in "MAIN", "5G" in "15G").
+      if (startsWithAlnum && ASCII_ALNUM.test(before)) return match;
+      if (endsWithAlnum && ASCII_ALNUM.test(after)) return match;
 
       applied = true;
-      return entry.spoken;
+      return spoken;
     });
 
     if (!applied) continue;
     normalizedScript = updated;
     changes.push({
-      source: entry.source,
-      spoken: entry.spoken,
-      reason: entry.note || "Local pronunciation lexicon"
+      source: entry.source.trim(),
+      spoken,
+      reason: entry.note?.trim() || "Local pronunciation lexicon"
     });
   }
 

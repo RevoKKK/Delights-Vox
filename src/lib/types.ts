@@ -176,6 +176,7 @@ export interface JobRecord {
   speed: number;
   emotion: VoiceEmotion;
   styleIntensity?: StyleIntensity;
+  loudnessTarget?: LoudnessTarget;
   status: JobStatus;
   audioFile?: string;
   rawAudioFile?: string;
