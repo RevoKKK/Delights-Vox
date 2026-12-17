@@ -11,6 +11,7 @@ interface HistoryJob {
   provider: string;
   emotion: string;
   format: string;
+  loudnessTarget?: string;
   createdAt: string;
   audioFile?: string;
   rawAudioFile?: string;

@@ -2,7 +2,10 @@
 
 import {
   CheckCircle2,
+  Check,
   Clock3,
+  Pencil,
+  Search,
   Download,
   Layers,
   Pause,
@@ -12,7 +15,7 @@ import {
   Trash2,
   Volume2,
   X, FileText } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChunkEditorModal } from "@/components/history/ChunkEditorModal";
 import type { ListeningReview } from "@/lib/types";
 
@@ -22,6 +25,7 @@ interface HistoryJob {
   provider: string;
   emotion: string;
   format: string;
+  loudnessTarget?: string;
   createdAt: string;
   audioFile?: string;
   rawAudioFile?: string;
@@ -249,6 +253,84 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
   const [reviewError, setReviewError] = useState("");
   const [chunkJob, setChunkJob] = useState<HistoryJob | undefined>();
   const [jobAudioVersions, setJobAudioVersions] = useState<Record<string, number>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "failed">("all");
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [renamingJobId, setRenamingJobId] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState("");
+
+  const statusCounts = useMemo(() => {
+    let completed = 0;
+    let failed = 0;
+    for (const job of jobs) {
+      if (job.status === "completed") completed += 1;
+      else if (job.status === "failed") failed += 1;
+    }
+    return { all: jobs.length, completed, failed };
+  }, [jobs]);
+
+  const filteredJobs = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase();
+    return jobs.filter((job) => {
+      if (statusFilter !== "all" && job.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        job.title.toLocaleLowerCase().includes(q) ||
+        (job.audioFile || "").toLocaleLowerCase().includes(q) ||
+        job.emotion.toLocaleLowerCase().includes(q) ||
+        job.provider.toLocaleLowerCase().includes(q)
+      );
+    });
+  }, [jobs, searchQuery, statusFilter]);
+
+  function startRename(job: HistoryJob) {
+    setEditingJobId(job.id);
+    setEditingTitle(job.title);
+    setRenameError("");
+  }
+
+  function cancelRename() {
+    setEditingJobId(null);
+    setEditingTitle("");
+    setRenameError("");
+  }
+
+  async function commitRename(jobId: string) {
+    const trimmed = editingTitle.trim();
+    if (!trimmed) {
+      setRenameError("Title cannot be empty.");
+      return;
+    }
+    setRenamingJobId(jobId);
+    setRenameError("");
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(jobId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: trimmed })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        setRenameError(data.error || "Could not rename job.");
+        return;
+      }
+      setEditingJobId(null);
+      setEditingTitle("");
+      onReviewSaved?.();
+    } catch {
+      setRenameError("Could not rename job.");
+    } finally {
+      setRenamingJobId(null);
+    }
+  }
+
+  function loudnessBadge(target?: string): string | null {
+    if (target === "youtube") return "-14 LUFS";
+    if (target === "podcast") return "-16 LUFS";
+    if (target === "raw") return "Peak -1 dB";
+    return null;
+  }
 
   function openReview(job: HistoryJob) {
     setReviewJob(job);
@@ -292,7 +374,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
 
   return (
     <section className="studio-card-bg rounded-2xl border p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-studio-accent/15 text-studio-accent">
             <Clock3 size={19} />
@@ -300,9 +382,53 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
           <h2 className="text-base font-semibold text-studio-text sm:text-lg">Recent Outputs</h2>
         </div>
         <span className="studio-soft-chip-bg rounded-full border px-3 py-1 text-xs font-semibold tabular-nums text-studio-muted">
-          {jobs.length} {jobs.length === 1 ? "job" : "jobs"}
+          {filteredJobs.length === jobs.length
+            ? `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`
+            : `${filteredJobs.length} of ${jobs.length} jobs`}
         </span>
       </div>
+
+      {jobs.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-studio-muted" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search jobs by title, filename, or emotion..."
+              className="studio-control-bg w-full rounded-xl border py-2 pl-8 pr-3 text-xs text-studio-text outline-none focus:border-studio-accent"
+            />
+          </div>
+          <div className="studio-soft-chip-bg flex rounded-xl border p-0.5 text-xs">
+            {(
+              [
+                { id: "all", label: "All", count: statusCounts.all },
+                { id: "completed", label: "Completed", count: statusCounts.completed },
+                { id: "failed", label: "Failed", count: statusCounts.failed }
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded-lg px-2.5 py-1 font-semibold tabular-nums transition ${
+                  statusFilter === tab.id
+                    ? "bg-studio-accent text-white shadow-sm"
+                    : "text-studio-muted hover:text-studio-text"
+                }`}
+              >
+                {tab.label} ({tab.count})
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {renameError && (
+        <p className="mb-3 rounded-xl border border-red-500/35 bg-red-500/12 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-300">
+          {renameError}
+        </p>
+      )}
 
       <div className="grid gap-3">
         {jobs.length === 0 && (
@@ -310,20 +436,82 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
             Generated jobs will appear here.
           </p>
         )}
-        {jobs.map((job) => (
+        {jobs.length > 0 && filteredJobs.length === 0 && (
+          <p className="rounded-xl border border-dashed border-studio-border px-4 py-8 text-center text-sm text-studio-muted">
+            No history jobs match the current filter.
+          </p>
+        )}
+        {filteredJobs.map((job) => (
           <article
             key={job.id}
             className="studio-nested-card-bg grid gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(240px,0.38fr)_minmax(0,0.62fr)] lg:items-center"
           >
             <div className="grid gap-3">
               <div className="min-w-0">
-                <h3 className="truncate font-semibold text-studio-text">{job.title}</h3>
+                {editingJobId === job.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      autoFocus
+                      maxLength={100}
+                      value={editingTitle}
+                      onChange={(event) => setEditingTitle(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void commitRename(job.id);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                      className="studio-control-bg min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-sm font-semibold text-studio-text outline-none focus:border-studio-accent"
+                    />
+                    <button
+                      type="button"
+                      disabled={renamingJobId === job.id}
+                      onClick={() => void commitRename(job.id)}
+                      aria-label="Save title"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-studio-accent text-white transition hover:bg-studio-accentHover disabled:opacity-50"
+                    >
+                      <Check size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={renamingJobId === job.id}
+                      onClick={cancelRename}
+                      aria-label="Cancel rename"
+                      className="studio-soft-chip-bg grid h-7 w-7 shrink-0 place-items-center rounded-lg border text-studio-muted transition hover:text-studio-text"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="truncate font-semibold text-studio-text">{job.title}</h3>
+                    <button
+                      type="button"
+                      onClick={() => startRename(job)}
+                      title="Rename job"
+                      aria-label={`Rename ${job.title}`}
+                      className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-studio-muted transition hover:bg-studio-accent/12 hover:text-studio-accent"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  </div>
+                )}
                 <p className="mt-0.5 text-xs tabular-nums text-studio-muted">{job.createdAt}</p>
               </div>
               <div className="flex flex-wrap gap-1.5 text-xs text-studio-muted">
                 <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">{job.provider}</span>
                 <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">{job.emotion}</span>
-                <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">{job.format}</span>
+                <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">
+                  {job.format === "wav" ? "WAV · 48kHz 24-bit" : job.format}
+                </span>
+                {loudnessBadge(job.loudnessTarget) && (
+                  <span className="rounded-full border border-studio-accent/35 bg-studio-accent/12 px-2.5 py-0.5 font-semibold text-studio-accent">
+                    {loudnessBadge(job.loudnessTarget)}
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full border border-studio-border px-2.5 py-1 text-xs font-medium text-studio-muted">

@@ -9,6 +9,14 @@ interface AudioResult {
   filename: string;
   provider: string;
   createdAt: string;
+  loudnessTarget?: "raw" | "youtube" | "podcast";
+}
+
+function loudnessBadgeLabel(target?: string): string {
+  if (target === "youtube") return "-14 LUFS";
+  if (target === "podcast") return "-16 LUFS";
+  if (target === "raw") return "Peak -1 dB";
+  return "";
 }
 
 interface AudioPreviewProps {
@@ -226,11 +234,18 @@ export function AudioPreview({ result }: AudioPreviewProps) {
             </div>
           </div>
 
-          <div className="grid gap-1 px-0.5 text-xs text-studio-muted">
+          <div className="grid gap-1.5 px-0.5 text-xs text-studio-muted">
             <span className="selectable break-all font-mono font-medium text-studio-text">{result.filename}</span>
-            <span>
-              Provider: {result.provider} · {result.createdAt}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span>
+                Provider: {result.provider} · {result.createdAt}
+              </span>
+              {loudnessBadgeLabel(result.loudnessTarget) && (
+                <span className="rounded-full border border-studio-accent/35 bg-studio-accent/12 px-2 py-0.5 text-[10px] font-semibold text-studio-accent">
+                  {loudnessBadgeLabel(result.loudnessTarget)} · 48kHz 24-bit
+                </span>
+              )}
+            </div>
           </div>
         </div>
       ) : (

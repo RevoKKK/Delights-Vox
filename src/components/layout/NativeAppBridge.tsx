@@ -19,21 +19,36 @@ function getWebView(): WebView2Host | null {
   return (window as NativeWindow).chrome?.webview ?? null;
 }
 
+async function fetchActiveJobIds(): Promise<string[]> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1200);
+    try {
+      const response = await fetch("/api/health", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) return [];
+      const data = (await response.json()) as { activeJobs?: unknown };
+      return Array.isArray(data.activeJobs)
+        ? data.activeJobs.filter((item): item is string => typeof item === "string")
+        : [];
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch {
+    return [];
+  }
+}
+
 export function NativeAppBridge() {
   const [exitOpen, setExitOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [activeJobs, setActiveJobs] = useState<string[]>([]);
 
-  // 1. Prevent accidental file drag-drop outside dropzones from hijacking the app window
   useEffect(() => {
     const onDragOver = (event: DragEvent) => {
-      if (event.dataTransfer?.types?.includes("Files")) {
-        event.preventDefault();
-      }
+      if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
     };
     const onDrop = (event: DragEvent) => {
-      if (!event.defaultPrevented && event.dataTransfer?.types?.includes("Files")) {
-        event.preventDefault();
-      }
+      if (!event.defaultPrevented && event.dataTransfer?.types?.includes("Files")) event.preventDefault();
     };
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("drop", onDrop);
@@ -43,7 +58,6 @@ export function NativeAppBridge() {
     };
   }, []);
 
-  // 2. WebView2 native bridge: theme title-bar sync + custom exit confirmation
   useEffect(() => {
     const webview = getWebView();
     if (!webview) return;
@@ -57,10 +71,7 @@ export function NativeAppBridge() {
     sendTheme();
 
     const observer = new MutationObserver(() => sendTheme());
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"]
-    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 
     const onMessage = (event: { data: unknown }) => {
       let payload: { type?: string } | null = null;
@@ -77,7 +88,9 @@ export function NativeAppBridge() {
       if (payload?.type === "request-exit") {
         webview.postMessage({ type: "exit-prompt-opened" });
         setIsClosing(false);
+        setActiveJobs([]);
         setExitOpen(true);
+        void fetchActiveJobIds().then((ids) => setActiveJobs(ids));
       }
     };
 
@@ -88,7 +101,6 @@ export function NativeAppBridge() {
     };
   }, []);
 
-  // 3. Escape key cancels exit modal
   useEffect(() => {
     if (!exitOpen || isClosing) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -104,15 +116,27 @@ export function NativeAppBridge() {
 
   if (!exitOpen) return null;
 
+  const hasActiveGeneration = activeJobs.length > 0;
+
   const handleCancel = () => {
     if (isClosing) return;
     setExitOpen(false);
     getWebView()?.postMessage({ type: "cancel-exit" });
   };
 
-  const handleConfirmExit = () => {
+  const handleConfirmExit = async () => {
     if (isClosing) return;
     setIsClosing(true);
+
+    if (activeJobs.length > 0) {
+      await Promise.allSettled(
+        activeJobs.map((jobId) =>
+          fetch(`/api/history/${encodeURIComponent(jobId)}/cancel`, { method: "POST" })
+        )
+      );
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+    }
+
     getWebView()?.postMessage({ type: "confirm-exit" });
   };
 
@@ -129,19 +153,37 @@ export function NativeAppBridge() {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-500">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+              hasActiveGeneration
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-500"
+                : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500"
+            }`}
+          >
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v9m6.364-5.364a9 9 0 11-12.728 0" />
+              {hasActiveGeneration ? (
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+                />
+              ) : (
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v9m6.364-5.364a9 9 0 11-12.728 0" />
+              )}
             </svg>
           </div>
           <div className="min-w-0 flex-1">
             <h2 id="native-exit-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Exit Delights Vox?
+              {hasActiveGeneration ? "Generation in Progress" : "Exit Delights Vox?"}
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
               {isClosing
-                ? "Stopping local studio server and releasing GPU VRAM..."
-                : "Local studio server and GPU engine will stop cleanly and release VRAM automatically."}
+                ? hasActiveGeneration
+                  ? "Saving checkpoint and stopping local studio server..."
+                  : "Stopping local studio server and releasing GPU VRAM..."
+                : hasActiveGeneration
+                  ? "A voice generation job is currently running. Stopping now preserves completed segments as a checkpoint so you can resume next time."
+                  : "Local studio server and GPU engine will stop cleanly and release VRAM automatically."}
             </p>
           </div>
         </div>
@@ -153,15 +195,17 @@ export function NativeAppBridge() {
             onClick={handleCancel}
             className="studio-control-bg rounded-xl border px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800/80"
           >
-            Cancel
+            {hasActiveGeneration ? "Keep Generating" : "Cancel"}
           </button>
           <button
             type="button"
             disabled={isClosing}
-            onClick={handleConfirmExit}
-            className="rounded-xl bg-[#00AEB7] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#06B6D4] disabled:opacity-60"
+            onClick={() => void handleConfirmExit()}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${
+              hasActiveGeneration ? "bg-amber-600 hover:bg-amber-500" : "bg-[#00AEB7] hover:bg-[#06B6D4]"
+            }`}
           >
-            {isClosing ? "Closing..." : "Exit"}
+            {isClosing ? "Closing..." : hasActiveGeneration ? "Stop & Exit" : "Exit"}
           </button>
         </div>
       </div>

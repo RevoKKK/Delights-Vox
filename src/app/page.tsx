@@ -34,6 +34,7 @@ interface AudioResult {
   filename: string;
   provider: string;
   createdAt: string;
+  loudnessTarget?: LoudnessTarget;
 }
 
 interface VoiceOverDraft {
@@ -49,6 +50,7 @@ interface PolledJob {
   progressMessage?: string;
   audioUrl?: string;
   audioFile?: string;
+  loudnessTarget?: LoudnessTarget;
   provider?: string;
   createdAt?: string;
   error?: string;
@@ -301,7 +303,8 @@ export default function Home() {
             audioUrl: job.audioUrl,
             filename,
             provider: job.provider || provider,
-            createdAt: job.createdAt || ""
+            createdAt: job.createdAt || "",
+            loudnessTarget: job.loudnessTarget || loudnessTarget
           });
           setStatus("completed");
           setProgress(undefined);

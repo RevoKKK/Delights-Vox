@@ -143,14 +143,44 @@ export function VoiceSettings({
   const cleanedAudioRef = useRef<HTMLAudioElement | null>(null);
   const cleanedUrlRef = useRef<string | null>(null);
 
+  const stopCleanedPreview = () => {
+    if (cleanedAudioRef.current) {
+      cleanedAudioRef.current.pause();
+      cleanedAudioRef.current.onended = null;
+      cleanedAudioRef.current.onerror = null;
+      cleanedAudioRef.current = null;
+    }
+    if (cleanedUrlRef.current) {
+      URL.revokeObjectURL(cleanedUrlRef.current);
+      cleanedUrlRef.current = null;
+    }
+    setCleanedPlaying(false);
+  };
+
+  const stopReferencePreview = () => {
+    if (refAudioPlayerRef.current) {
+      refAudioPlayerRef.current.pause();
+      refAudioPlayerRef.current = null;
+    }
+    if (refBlobUrlRef.current) {
+      URL.revokeObjectURL(refBlobUrlRef.current);
+      refBlobUrlRef.current = null;
+    }
+    setRefPlaying(false);
+  };
+
+  const stopAllReferencePreviews = () => {
+    stopReferencePreview();
+    stopCleanedPreview();
+  };
+
   async function toggleCleanedPreview() {
     setRefPlayError("");
-    if (cleanedPlaying && cleanedAudioRef.current) {
-      cleanedAudioRef.current.pause();
-      cleanedAudioRef.current.currentTime = 0;
-      setCleanedPlaying(false);
+    if (cleanedPlaying) {
+      stopCleanedPreview();
       return;
     }
+    stopReferencePreview();
     setCleanedPreviewLoading(true);
     try {
       const response = await fetch("/api/reference/preview", {
@@ -165,44 +195,33 @@ export function VoiceSettings({
         throw new Error(err.error || "Could not preview cleaned reference.");
       }
       const blob = await response.blob();
-      if (cleanedUrlRef.current) URL.revokeObjectURL(cleanedUrlRef.current);
+      stopCleanedPreview();
       const url = URL.createObjectURL(blob);
       cleanedUrlRef.current = url;
       const audio = new Audio(url);
       cleanedAudioRef.current = audio;
-      audio.onended = () => setCleanedPlaying(false);
+      audio.onended = () => stopCleanedPreview();
       audio.onerror = () => {
-        setCleanedPlaying(false);
+        stopCleanedPreview();
         setRefPlayError("Failed to play cleaned reference preview.");
       };
       await audio.play();
       setCleanedPlaying(true);
     } catch (caught) {
+      stopCleanedPreview();
       setRefPlayError(caught instanceof Error ? caught.message : "Could not preview cleaned reference.");
     } finally {
       setCleanedPreviewLoading(false);
     }
   }
 
-  const stopReferencePreview = () => {
-    if (refAudioPlayerRef.current) {
-      refAudioPlayerRef.current.pause();
-      refAudioPlayerRef.current = null;
-    }
-    if (refBlobUrlRef.current) {
-      URL.revokeObjectURL(refBlobUrlRef.current);
-      refBlobUrlRef.current = null;
-    }
-    setRefPlaying(false);
-  };
-
   useEffect(() => {
-    stopReferencePreview();
+    stopAllReferencePreviews();
     setRefPlayError("");
-  }, [referenceAudio?.dataUrl, selectedProfileId]);
+  }, [referenceAudio?.dataUrl, selectedProfileId, voiceMode]);
 
   useEffect(() => {
-    return () => stopReferencePreview();
+    return () => stopAllReferencePreviews();
   }, []);
 
   async function toggleReferencePreview() {
@@ -210,6 +229,7 @@ export function VoiceSettings({
       stopReferencePreview();
       return;
     }
+    stopCleanedPreview();
     setRefPlayError("");
 
     let audioSrc = referenceAudio?.dataUrl || "";
