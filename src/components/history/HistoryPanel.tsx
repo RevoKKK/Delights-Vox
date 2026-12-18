@@ -141,7 +141,7 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
           <button
             type="button"
             onClick={togglePlayback}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-white shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-studio-accentContrast shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
             aria-label={isPlaying ? "Pause audio" : "Play audio"}
           >
             {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
@@ -193,7 +193,7 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
                 onClick={() => changePlaybackRate(rate)}
                 className={`rounded-md px-2.5 py-1 text-xs font-semibold tabular-nums transition ${
                   playbackRate === rate
-                    ? "bg-studio-accent text-white shadow-sm"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                     : "text-studio-muted hover:text-studio-text"
                 }`}
               >
@@ -413,7 +413,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
                 onClick={() => setStatusFilter(tab.id)}
                 className={`rounded-lg px-2.5 py-1 font-semibold tabular-nums transition ${
                   statusFilter === tab.id
-                    ? "bg-studio-accent text-white shadow-sm"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                     : "text-studio-muted hover:text-studio-text"
                 }`}
               >
@@ -471,7 +471,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
                       disabled={renamingJobId === job.id}
                       onClick={() => void commitRename(job.id)}
                       aria-label="Save title"
-                      className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-studio-accent text-white transition hover:bg-studio-accentHover disabled:opacity-50"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-studio-accent text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-50"
                     >
                       <Check size={14} />
                     </button>
@@ -659,7 +659,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
               <button
                 type="button"
                 onClick={() => void saveReview()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-studio-accentHover"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover"
               >
                 <Save size={15} /> Save Listening QA
               </button>

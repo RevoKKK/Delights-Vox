@@ -184,7 +184,7 @@ export function EngineSelector() {
           onClick={() => setSelectedTab("local")}
           className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
             selectedTab === "local"
-              ? "bg-studio-accent text-white shadow-sm"
+              ? "bg-studio-accent text-studio-accentContrast shadow-sm"
               : "text-studio-muted hover:text-studio-text"
           }`}
         >
@@ -196,7 +196,7 @@ export function EngineSelector() {
           onClick={() => setSelectedTab("online")}
           className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
             selectedTab === "online"
-              ? "bg-studio-accent text-white shadow-sm"
+              ? "bg-studio-accent text-studio-accentContrast shadow-sm"
               : "text-studio-muted hover:text-studio-text"
           }`}
         >
@@ -244,7 +244,7 @@ export function EngineSelector() {
                 type="button"
                 disabled={localStartDisabled}
                 onClick={() => void handleStartOrUseLocal()}
-                className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-3 py-1 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:bg-studio-border disabled:text-studio-muted"
+                className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-3 py-1 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:bg-studio-border disabled:text-studio-muted"
               >
                 {startingLocal
                   ? "Starting..."
@@ -313,7 +313,7 @@ export function EngineSelector() {
             type="button"
             disabled={endpointSaving || !onlineUrlInput.trim()}
             onClick={() => void handleConnectOnline()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-studio-accent px-3 py-2 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-45"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-studio-accent px-3 py-2 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-45"
           >
             <Cloud size={13} />
             {endpointSaving ? "Connecting..." : "Connect Online Engine"}

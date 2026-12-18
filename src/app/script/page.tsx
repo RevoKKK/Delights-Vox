@@ -466,7 +466,7 @@ export default function ScriptPage() {
                 type="button"
                 disabled={Boolean(scriptError) || status === "rewriting"}
                 onClick={rewriteScript}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent hover:bg-studio-accentHover px-5 py-3.5 text-sm font-semibold text-white shadow-md shadow-studio-accent/25 transition disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent hover:bg-studio-accentHover px-5 py-3.5 text-sm font-semibold text-studio-accentContrast shadow-md shadow-studio-accent/25 transition disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
               >
                 {status === "rewriting" ? <Loader2 size={17} className="animate-spin" /> : <Sparkles size={17} />}
                 {status === "rewriting" ? "Rewriting..." : "Rewrite Narration"}
@@ -571,7 +571,7 @@ export default function ScriptPage() {
                 type="button"
                 disabled={!rewrittenScript}
                 onClick={useInVoiceOver}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:bg-studio-border disabled:text-studio-muted sm:text-sm"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:bg-studio-border disabled:text-studio-muted sm:text-sm"
               >
                 <Send size={14} />
                 Open Voice Over
@@ -666,7 +666,7 @@ export default function ScriptPage() {
                 type="button"
                 disabled={!geminiApiKey.trim() || keySaveStatus === "saving"}
                 onClick={saveGeminiApiKey}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {keySaveStatus === "saving" ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
                 {keySaveStatus === "saved" ? "Saved" : keySaveStatus === "saving" ? "Saving..." : "Save API Key"}

@@ -509,7 +509,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                       type="button"
                       onClick={() => void regenerateChunk(chunk.index)}
                       disabled={modalBusy}
-                      className="inline-flex items-center gap-1 rounded-xl bg-studio-accent px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-xl bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <RefreshCw size={13} className={isBusy ? "animate-spin" : ""} />
                       {isBusy ? "Regenerating..." : "Regenerate"}
@@ -550,7 +550,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                       type="button"
                       disabled={modalBusy}
                       onClick={() => void applyChunkSpeed(chunk.index)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-45"
+                      className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-45"
                     >
                       {isApplyingSpeed ? "Applying..." : "Apply Speed"}
                     </button>
@@ -673,7 +673,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                             title={preset.hint}
                             className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
                               active
-                                ? "border-studio-accent bg-studio-accent text-white"
+                                ? "border-studio-accent bg-studio-accent text-studio-accentContrast"
                                 : "studio-soft-chip-bg text-studio-text hover:border-studio-accent/60 disabled:opacity-40"
                             }`}
                           >

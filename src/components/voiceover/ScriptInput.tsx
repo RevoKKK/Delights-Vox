@@ -452,7 +452,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                   onClick={() => setActiveCategory(tab.id)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                     activeCategory === tab.id
-                      ? "bg-studio-accent text-white shadow-sm"
+                      ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                       : "studio-soft-chip-bg border text-studio-muted hover:text-studio-text"
                   }`}
                 >
@@ -607,7 +607,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                 type="button"
                 disabled={!geminiApiKey.trim() || keySaveStatus === "saving"}
                 onClick={() => void saveGeminiApiKey()}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {keySaveStatus === "saving" ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
                 {keySaveStatus === "saved"

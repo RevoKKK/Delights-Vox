@@ -39,6 +39,7 @@
   --dl-accent: #6366f1;
   --dl-accent-hover: #818cf8;
   --dl-accent-soft: rgba(99, 102, 241, 0.15);
+  --dl-accent-contrast-rgb: 255 255 255;
   --dl-accent-contrast: #ffffff;
 
   --dl-secondary-rgb: 16 185 129;
@@ -141,31 +142,36 @@ html.light[data-app="chords"],
   --dl-secondary-soft: rgba(4, 120, 87, 0.10);
 }
 
-/* 3. DELIGHTS VOX (Studio: Electric Violet | Waveforms/Tags: Soft Orchid) */
+/* 3. DELIGHTS VOX (Studio: Periwinkle Indigo #818CF8 | Secondary: Platinum #E2E8F0) */
 [data-app="vox"] {
-  --dl-accent-rgb: 168 85 247;
-  --dl-accent: #a855f7;
-  --dl-accent-hover: #c084fc;
-  --dl-accent-soft: rgba(168, 85, 247, 0.15);
-  --dl-accent-contrast: #ffffff;
+  --dl-accent-rgb: 129 140 248;
+  --dl-accent: #818cf8;
+  --dl-accent-hover-rgb: 165 180 252;
+  --dl-accent-hover: #a5b4fc;
+  --dl-accent-soft: rgba(129, 140, 248, 0.16);
+  --dl-accent-contrast-rgb: 11 13 18;
+  --dl-accent-contrast: #0b0d12;
 
-  --dl-secondary-rgb: 244 114 182;
-  --dl-secondary: #f472b6;
-  --dl-secondary-hover: #f9a8d4;
-  --dl-secondary-soft: rgba(244, 114, 182, 0.14);
+  --dl-secondary-rgb: 226 232 240;
+  --dl-secondary: #e2e8f0;
+  --dl-secondary-hover: #f8fafc;
+  --dl-secondary-soft: rgba(226, 232, 240, 0.14);
 }
 
 html.light[data-app="vox"],
 [data-theme="light"][data-app="vox"] {
-  --dl-accent-rgb: 124 58 237;
-  --dl-accent: #7c3aed;
-  --dl-accent-hover: #6d28d9;
-  --dl-accent-soft: rgba(124, 58, 237, 0.10);
+  --dl-accent-rgb: 79 70 229;
+  --dl-accent: #4f46e5;
+  --dl-accent-hover-rgb: 67 56 202;
+  --dl-accent-hover: #4338ca;
+  --dl-accent-soft: rgba(79, 70, 229, 0.10);
+  --dl-accent-contrast-rgb: 255 255 255;
+  --dl-accent-contrast: #ffffff;
 
-  --dl-secondary-rgb: 219 39 119;
-  --dl-secondary: #db2777;
-  --dl-secondary-hover: #be185d;
-  --dl-secondary-soft: rgba(219, 39, 119, 0.10);
+  --dl-secondary-rgb: 71 85 105;
+  --dl-secondary: #475569;
+  --dl-secondary-hover: #334155;
+  --dl-secondary-soft: rgba(71, 85, 105, 0.12);
 }
 
 /* 4. DELIGHTS MOTION CUT (Playhead/Cut: Cinema Coral | Keyframes: Tangerine) */

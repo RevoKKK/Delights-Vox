@@ -139,7 +139,7 @@ export function AudioPreview({ result }: AudioPreviewProps) {
                 <button
                   type="button"
                   onClick={() => void togglePlayback()}
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-white shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-studio-accentContrast shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
                   aria-label={isPlaying ? "Pause preview audio" : "Play preview audio"}
                 >
                   {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
@@ -189,7 +189,7 @@ export function AudioPreview({ result }: AudioPreviewProps) {
                       onClick={() => changePlaybackRate(rate)}
                       className={`rounded-md px-2 py-1 text-xs font-semibold tabular-nums transition ${
                         playbackRate === rate
-                          ? "bg-studio-accent text-white shadow-sm"
+                          ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                           : "text-studio-muted hover:text-studio-text"
                       }`}
                     >

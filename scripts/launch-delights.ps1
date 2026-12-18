@@ -326,8 +326,8 @@ $splash.Add_Paint({
     $topBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         (New-Object System.Drawing.Point(0, 0)),
         (New-Object System.Drawing.Point($sender.Width, 0)),
-        [System.Drawing.Color]::FromArgb(255, 168, 85, 247),
-        [System.Drawing.Color]::FromArgb(255, 244, 114, 182)
+        [System.Drawing.Color]::FromArgb(255, 129, 140, 248),
+        [System.Drawing.Color]::FromArgb(255, 226, 232, 240)
     )
     $g.FillRectangle($topBrush, 0, 0, $sender.Width, 3)
     $topBrush.Dispose()
@@ -342,7 +342,7 @@ $splash.Add_Paint({
     $verFont   = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
 
     $titleBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(243, 244, 246))
-    $subBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(192, 132, 252))
+    $subBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(165, 180, 252))
     $statBrush  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(142, 151, 168))
     $verBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(100, 116, 139))
 
@@ -375,8 +375,8 @@ $splash.Add_Paint({
         $pillBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
             (New-Object System.Drawing.Point($trackX, $trackY)),
             (New-Object System.Drawing.Point($trackX + $trackW, $trackY)),
-            [System.Drawing.Color]::FromArgb(255, 168, 85, 247),
-            [System.Drawing.Color]::FromArgb(255, 244, 114, 182)
+            [System.Drawing.Color]::FromArgb(255, 129, 140, 248),
+            [System.Drawing.Color]::FromArgb(255, 226, 232, 240)
         )
         $g.FillRectangle($pillBrush, $clipStart, $trackY, $drawW, $trackH)
         $pillBrush.Dispose()

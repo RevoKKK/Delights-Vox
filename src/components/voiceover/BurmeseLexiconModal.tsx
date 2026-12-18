@@ -562,7 +562,7 @@ export function BurmeseLexiconModal({ open, onClose, onLexiconSaved }: BurmeseLe
               type="button"
               disabled={saving || hasValidationErrors}
               onClick={() => void saveLexicon()}
-              className="inline-flex items-center gap-2 rounded-xl bg-studio-accent px-4 py-2 text-sm font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-studio-accent px-4 py-2 text-sm font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-50"
             >
               <Save size={15} /> {saving ? "Saving..." : "Save Lexicon"}
             </button>

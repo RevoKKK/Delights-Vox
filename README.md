@@ -8,9 +8,9 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.0-A855F7?style=for-the-badge" alt="Version v1.0.0" />
+    <img src="https://img.shields.io/badge/Version-v1.0.0-818CF8?style=for-the-badge" alt="Version v1.0.0" />
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0F172A?style=for-the-badge" alt="Windows, macOS, Linux" />
-    <img src="https://img.shields.io/badge/Engine-VoxCPM2-F472B6?style=for-the-badge" alt="VoxCPM2" />
+    <img src="https://img.shields.io/badge/Engine-VoxCPM2-4F46E5?style=for-the-badge" alt="VoxCPM2" />
     <img src="https://img.shields.io/badge/Stack-Next.js%20%2B%20Python%20%2B%20C%23%20WebView2-1E293B?style=for-the-badge" alt="Tech Stack" />
     <img src="https://img.shields.io/badge/License-Apache%202.0-10B981?style=for-the-badge" alt="Apache 2.0 License" />
   </p>
@@ -54,7 +54,7 @@
 - **Local Storage & PCM WAV Migration:** Open `data/outputs`, `data/scripts`, or `data/profiles` directly from the **Folders** tab and migrate legacy audio into validated 48 kHz / 24-bit PCM WAV masters.
 
 ### Native Desktop & Cross-Platform Experience
-- **Native Windows WebView2 App (`Delights-Vox.exe`):** Dedicated borderless desktop window with Obsidian & Electric Violet splash screen, harmonized Light/Dark sidebar & canvas themes, System Tray controls, native Windows **Save As...** dialogs (no Chromium download bars), interactive first-time setup, and smart auto-rebuild.
+- **Native Windows WebView2 App (`Delights-Vox.exe`):** Dedicated borderless desktop window with Obsidian & Periwinkle Indigo splash screen, harmonized Light/Dark sidebar & canvas themes, System Tray controls, native Windows **Save As...** dialogs (no Chromium download bars), interactive first-time setup, and smart auto-rebuild.
 - **macOS & Linux Launchers:** One-click macOS launcher (`Delights-Vox.command`) and unified bash launcher (`start-delights.sh` + `scripts/voxcpm-local.sh`) for macOS and Linux.
 - **Auto-Idle GPU VRAM Unloading:** Automatically releases GPU VRAM after 15 minutes of inactivity (`VOXCPM_IDLE_UNLOAD_SECONDS=900`) and reloads transparently on the next generation. Closing the app cleanly terminates both Next.js (`3000`) and the local engine (`7860`).
 
@@ -329,7 +329,7 @@ Delights-Vox/
 ├── Delights-Vox.exe                  # Native Windows WebView2 launcher (auto-setup, auto-rebuild, Save As)
 ├── Delights-Vox.command              # macOS double-click launcher
 ├── start-delights.sh                 # Cross-platform macOS & Linux studio launcher
-├── public/assets/icons/              # Obsidian & Electric Violet app icon (.png, .ico) & splash logo
+├── public/assets/icons/              # Obsidian & Periwinkle Indigo app icon (.png, .ico) & splash logo
 ├── local-server/                     # Local Python FastAPI + VoxCPM2 server (auto-idle VRAM unload)
 ├── data/                             # Local runtime storage (scripts, jobs, outputs, profiles — gitignored)
 ├── scripts/

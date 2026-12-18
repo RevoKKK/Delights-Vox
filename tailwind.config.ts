@@ -15,6 +15,7 @@ const config: Config = {
           muted: "rgb(var(--dl-muted-rgb) / <alpha-value>)",
           accent: "rgb(var(--dl-accent-rgb) / <alpha-value>)",
           accentHover: "rgb(var(--dl-accent-hover-rgb) / <alpha-value>)",
+          accentContrast: "rgb(var(--dl-accent-contrast-rgb) / <alpha-value>)",
           secondary: "rgb(var(--dl-secondary-rgb) / <alpha-value>)",
           success: "rgb(var(--dl-success-rgb) / <alpha-value>)",
           amber: "rgb(var(--dl-warning-rgb) / <alpha-value>)",

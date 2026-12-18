@@ -95,8 +95,8 @@ namespace DelightsLauncher
         private readonly Color bgInk = Color.FromArgb(11, 13, 18);
         private readonly Color bgCard = Color.FromArgb(19, 22, 31);
         private readonly Color borderMuted = Color.FromArgb(40, 46, 63);
-        private readonly Color accentViolet = Color.FromArgb(168, 85, 247);
-        private readonly Color accentVioletHover = Color.FromArgb(192, 132, 252);
+        private readonly Color accentViolet = Color.FromArgb(129, 140, 248);
+        private readonly Color accentVioletHover = Color.FromArgb(165, 180, 252);
         private readonly Color textPrimary = Color.FromArgb(243, 244, 246);
         private readonly Color textMuted = Color.FromArgb(142, 151, 168);
 
@@ -175,8 +175,8 @@ namespace DelightsLauncher
         private readonly Color bgCard = Color.FromArgb(19, 22, 31);
         private readonly Color bgCardSelected = Color.FromArgb(28, 32, 45);
         private readonly Color borderMuted = Color.FromArgb(40, 46, 63);
-        private readonly Color accentViolet = Color.FromArgb(168, 85, 247);
-        private readonly Color accentVioletHover = Color.FromArgb(192, 132, 252);
+        private readonly Color accentViolet = Color.FromArgb(129, 140, 248);
+        private readonly Color accentVioletHover = Color.FromArgb(165, 180, 252);
         private readonly Color textPrimary = Color.FromArgb(243, 244, 246);
         private readonly Color textMuted = Color.FromArgb(142, 151, 168);
 
@@ -468,7 +468,7 @@ namespace DelightsLauncher
                 {
                     e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
                 }
-                using (SolidBrush brush = new SolidBrush(Color.FromArgb(168, 85, 247)))
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(129, 140, 248)))
                 {
                     e.Graphics.FillRectangle(brush, 0, 0, card.Width, 3);
                 }

@@ -23,18 +23,18 @@ export function BrandLogo({ size = 36, className = "" }: BrandLogoProps) {
     >
       <defs>
         <linearGradient id={lightGradId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#7C3AED" />
-          <stop offset="55%" stopColor="#9333EA" />
-          <stop offset="100%" stopColor="#DB2777" />
+          <stop offset="0%" stopColor="#4338CA" />
+          <stop offset="52%" stopColor="#4F46E5" />
+          <stop offset="100%" stopColor="#818CF8" />
         </linearGradient>
         <radialGradient id={darkGlowId} cx="50%" cy="46%" r="54%">
-          <stop offset="0%" stopColor="#A855F7" stopOpacity="0.34" />
-          <stop offset="55%" stopColor="#F472B6" stopOpacity="0.12" />
+          <stop offset="0%" stopColor="#818CF8" stopOpacity="0.34" />
+          <stop offset="55%" stopColor="#E2E8F0" stopOpacity="0.10" />
           <stop offset="100%" stopColor="#13161F" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={darkStrokeId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#A855F7" stopOpacity="0.72" />
-          <stop offset="100%" stopColor="#F472B6" stopOpacity="0.48" />
+          <stop offset="0%" stopColor="#818CF8" stopOpacity="0.75" />
+          <stop offset="100%" stopColor="#E2E8F0" stopOpacity="0.45" />
         </linearGradient>
         <mask id={maskId}>
           <rect x="0" y="0" width="64" height="64" fill="#FFFFFF" />
@@ -47,7 +47,7 @@ export function BrandLogo({ size = 36, className = "" }: BrandLogoProps) {
         </mask>
       </defs>
 
-      {/* Light Mode: Vibrant Violet -> Orchid Gradient */}
+      {/* Light Mode: Calibrated Deep Periwinkle-Indigo Gradient */}
       <g className="dark:hidden">
         <rect x="2" y="2" width="60" height="60" rx="16" fill={`url(#${lightGradId})`} />
         <path
@@ -66,7 +66,7 @@ export function BrandLogo({ size = 36, className = "" }: BrandLogoProps) {
         />
       </g>
 
-      {/* Dark Mode: Obsidian Squircle + Electric Violet / Orchid Glow */}
+      {/* Dark Mode: Obsidian Squircle + Periwinkle Indigo / Platinum Glow */}
       <g className="hidden dark:block">
         <rect x="2" y="2" width="60" height="60" rx="16" fill="#13161F" />
         <rect x="2" y="2" width="60" height="60" rx="16" fill={`url(#${darkGlowId})`} />
@@ -81,13 +81,14 @@ export function BrandLogo({ size = 36, className = "" }: BrandLogoProps) {
         />
         <path
           d="M12.2 19.6C8.2 25.4 8.2 35.8 12.2 41.6"
-          stroke="#C084FC"
+          stroke="#818CF8"
           strokeWidth="3.1"
           strokeLinecap="round"
         />
         <path
           d="M51.8 19.6C55.8 25.4 55.8 35.8 51.8 41.6"
-          stroke="#F472B6"
+          stroke="#E2E8F0"
+          strokeOpacity="0.85"
           strokeWidth="3.1"
           strokeLinecap="round"
         />

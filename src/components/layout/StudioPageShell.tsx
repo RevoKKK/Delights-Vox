@@ -105,7 +105,7 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
                         type="button"
                         disabled={startingLocal}
                         onClick={() => void startLocalEngine()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-3.5 py-1.5 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-50"
                       >
                         <Play size={12} fill="currentColor" />
                         {startingLocal ? "Starting..." : "Start Local Engine"}

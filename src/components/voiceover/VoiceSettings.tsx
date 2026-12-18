@@ -310,7 +310,7 @@ export function VoiceSettings({
                 onClick={() => onVoiceModeChange("clone")}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   voiceMode === "clone"
-                    ? "bg-studio-accent text-white shadow-sm"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                     : "text-studio-muted hover:text-studio-text"
                 }`}
               >
@@ -327,7 +327,7 @@ export function VoiceSettings({
                 }
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   voiceMode === "design"
-                    ? "bg-studio-accent text-white shadow-sm"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                     : "text-studio-muted hover:text-studio-text"
                 } disabled:cursor-not-allowed disabled:opacity-40`}
               >
@@ -385,7 +385,7 @@ export function VoiceSettings({
                     type="file"
                     accept="audio/*"
                     onChange={(event) => onReferenceAudioChange(event.target.files?.[0] || null)}
-                    className="studio-control-bg block w-full rounded-xl border px-3 py-2.5 text-xs text-studio-text file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-studio-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-studio-accentHover"
+                    className="studio-control-bg block w-full rounded-xl border px-3 py-2.5 text-xs text-studio-text file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-studio-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-studio-accentContrast hover:file:bg-studio-accentHover"
                   />
                 </label>
 
@@ -493,7 +493,7 @@ export function VoiceSettings({
                       type="button"
                       disabled={!profileName.trim() || !profileConsent || referenceQualityReport?.status === "block"}
                       onClick={() => onProfileSave(profileName, profileConsent)}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-studio-accent px-3 py-2 text-sm font-semibold text-white transition hover:bg-studio-accentHover disabled:opacity-45"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-studio-accent px-3 py-2 text-sm font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-45"
                     >
                       <Save size={15} /> Save Local Profile
                     </button>
@@ -627,7 +627,7 @@ export function VoiceSettings({
                 onClick={() => onLoudnessTargetChange(option.id)}
                 className={`rounded-lg px-2 py-1.5 text-xs font-semibold transition ${
                   loudnessTarget === option.id
-                    ? "bg-studio-accent text-white shadow-sm"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                     : "text-studio-muted hover:text-studio-text"
                 }`}
               >
@@ -676,7 +676,7 @@ export function VoiceSettings({
                   title={option.hint}
                   className={`rounded-lg px-2 py-2 text-xs font-semibold transition ${
                     styleIntensity === option.id
-                      ? "bg-studio-accent text-white shadow-sm"
+                      ? "bg-studio-accent text-studio-accentContrast shadow-sm"
                       : "text-studio-muted hover:text-studio-text"
                   }`}
                 >

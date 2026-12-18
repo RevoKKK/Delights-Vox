@@ -82,7 +82,7 @@ function New-BrandLogoBitmap([int]$Size = 512) {
         $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
         $glowPath.AddEllipse(4.0, 4.0, 56.0, 56.0)
         $glowBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($glowPath)
-        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(95, 168, 85, 247)
+        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(95, 129, 140, 248)
         $glowBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 19, 22, 31))
         $g.SetClip($bgPath)
         $g.FillPath($glowBrush, $glowPath)
@@ -93,8 +93,8 @@ function New-BrandLogoBitmap([int]$Size = 512) {
         $borderBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
             (New-Object System.Drawing.PointF(6.0, 4.0)),
             (New-Object System.Drawing.PointF(58.0, 60.0)),
-            [System.Drawing.Color]::FromArgb(185, 168, 85, 247),
-            [System.Drawing.Color]::FromArgb(125, 244, 114, 182)
+            [System.Drawing.Color]::FromArgb(190, 129, 140, 248),
+            [System.Drawing.Color]::FromArgb(120, 226, 232, 240)
         )
         $borderPen = New-Object System.Drawing.Pen($borderBrush, 1.6)
         $g.DrawPath($borderPen, $bgPath)

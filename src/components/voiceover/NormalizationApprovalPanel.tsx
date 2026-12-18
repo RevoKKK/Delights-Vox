@@ -171,7 +171,7 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
             className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
               approved
                 ? "border-studio-accent/35 bg-studio-accent/15 text-studio-accent"
-                : "border-transparent bg-studio-accent text-white shadow-sm shadow-studio-accent/20 hover:bg-studio-accentHover"
+                : "border-transparent bg-studio-accent text-studio-accentContrast shadow-sm shadow-studio-accent/20 hover:bg-studio-accentHover"
             }`}
           >
             <CheckCircle2 size={16} />
