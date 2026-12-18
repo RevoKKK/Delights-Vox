@@ -163,7 +163,7 @@ export function AudioPreview({ result }: AudioPreviewProps) {
                     </div>
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-studio-accent shadow-sm transition-transform group-hover:scale-110 dark:border-[#0d111a]"
+                      className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-studio-accent shadow-sm transition-transform group-hover:scale-110 dark:border-studio-ink"
                       style={{ left: `${progress}%` }}
                     />
                     <input
@@ -202,7 +202,7 @@ export function AudioPreview({ result }: AudioPreviewProps) {
                   <button
                     type="button"
                     onClick={handleDownload}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-3 py-1.5 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-3 py-1.5 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
                   >
                     <Download size={13} />
                     Download

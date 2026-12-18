@@ -1,7 +1,7 @@
 /* ==========================================================================
-   DELIGHTS SUITE MASTER DESIGN SYSTEM (delights-theme.css)
-   One Shared Base Theme (Obsidian Dark + Clean Cloud Light)
-   Per-App Signature + Harmonized Secondary Accents via [data-app="..."]
+   DELIGHTS SUITE DESIGN SYSTEM — DELIGHTS VOX (delights-theme.css)
+   Shared Base Theme (Obsidian Dark + Clean Cloud Light)
+   Vox Accents: Periwinkle Indigo (#818CF8 / #4F46E5) + Platinum (#E2E8F0 / #475569)
    ========================================================================== */
 
 :root {
@@ -33,19 +33,6 @@
   --dl-warning-soft: rgba(245, 158, 11, 0.14);
   --dl-danger: #ef4444;
   --dl-danger-soft: rgba(239, 68, 68, 0.14);
-
-  /* --- Default Accent Fallback (Flow Indigo) --- */
-  --dl-accent-rgb: 99 102 241;
-  --dl-accent: #6366f1;
-  --dl-accent-hover: #818cf8;
-  --dl-accent-soft: rgba(99, 102, 241, 0.15);
-  --dl-accent-contrast-rgb: 255 255 255;
-  --dl-accent-contrast: #ffffff;
-
-  --dl-secondary-rgb: 16 185 129;
-  --dl-secondary: #10b981;
-  --dl-secondary-hover: #34d399;
-  --dl-secondary-soft: rgba(16, 185, 129, 0.15);
 
   /* --- Shared Geometry & Typography --- */
   --dl-radius-card: 12px;
@@ -82,67 +69,8 @@ html.light,
   --dl-danger-soft: rgba(220, 38, 38, 0.10);
 }
 
-/* ==========================================================================
-   PER-APP ACCENT REGISTRY
-   Usage: <html data-app="flow" class="dark"> (or class="light")
-   ========================================================================== */
-
-/* 1. DELIGHTS FLOW (Money: Indigo | Shop: Emerald | Pending COD: Amber) */
-[data-app="flow"] {
-  --dl-accent-rgb: 99 102 241;
-  --dl-accent: #6366f1;
-  --dl-accent-hover: #818cf8;
-  --dl-accent-soft: rgba(99, 102, 241, 0.15);
-  --dl-accent-contrast: #ffffff;
-
-  --dl-secondary-rgb: 16 185 129;
-  --dl-secondary: #10b981;
-  --dl-secondary-hover: #34d399;
-  --dl-secondary-soft: rgba(16, 185, 129, 0.15);
-}
-
-html.light[data-app="flow"],
-[data-theme="light"][data-app="flow"] {
-  --dl-accent-rgb: 79 70 229;
-  --dl-accent: #4f46e5;
-  --dl-accent-hover: #4338ca;
-  --dl-accent-soft: rgba(79, 70, 229, 0.10);
-
-  --dl-secondary-rgb: 5 150 105;
-  --dl-secondary: #059669;
-  --dl-secondary-hover: #047857;
-  --dl-secondary-soft: rgba(5, 150, 105, 0.10);
-}
-
-/* 2. DELIGHTS CHORDS (Chords: Acoustic Amber | Sections/Up-Strum: Crisp Mint) */
-[data-app="chords"] {
-  --dl-accent-rgb: 245 158 11;
-  --dl-accent: #f59e0b;
-  --dl-accent-hover: #fbbf24;
-  --dl-accent-soft: rgba(245, 158, 11, 0.14);
-  --dl-accent-contrast: #0b0d12;
-
-  --dl-secondary-rgb: 52 211 153;
-  --dl-secondary: #34d399;
-  --dl-secondary-hover: #6ee7b7;
-  --dl-secondary-soft: rgba(52, 211, 153, 0.14);
-}
-
-html.light[data-app="chords"],
-[data-theme="light"][data-app="chords"] {
-  --dl-accent-rgb: 217 119 6;
-  --dl-accent: #d97706;
-  --dl-accent-hover: #b45309;
-  --dl-accent-soft: rgba(217, 119, 6, 0.12);
-  --dl-accent-contrast: #ffffff;
-
-  --dl-secondary-rgb: 4 120 87;
-  --dl-secondary: #047857;
-  --dl-secondary-hover: #065f46;
-  --dl-secondary-soft: rgba(4, 120, 87, 0.10);
-}
-
-/* 3. DELIGHTS VOX (Studio: Periwinkle Indigo #818CF8 | Secondary: Platinum #E2E8F0) */
+/* --- DELIGHTS VOX ACCENTS (Dark: #818CF8 + #E2E8F0 | Light: #4F46E5 + #475569) --- */
+:root,
 [data-app="vox"] {
   --dl-accent-rgb: 129 140 248;
   --dl-accent: #818cf8;
@@ -172,33 +100,6 @@ html.light[data-app="vox"],
   --dl-secondary: #475569;
   --dl-secondary-hover: #334155;
   --dl-secondary-soft: rgba(71, 85, 105, 0.12);
-}
-
-/* 4. DELIGHTS MOTION CUT (Playhead/Cut: Cinema Coral | Keyframes: Tangerine) */
-[data-app="motion"] {
-  --dl-accent-rgb: 244 63 94;
-  --dl-accent: #f43f5e;
-  --dl-accent-hover: #fb7185;
-  --dl-accent-soft: rgba(244, 63, 94, 0.15);
-  --dl-accent-contrast: #ffffff;
-
-  --dl-secondary-rgb: 251 146 60;
-  --dl-secondary: #fb923c;
-  --dl-secondary-hover: #fdba74;
-  --dl-secondary-soft: rgba(251, 146, 60, 0.14);
-}
-
-html.light[data-app="motion"],
-[data-theme="light"][data-app="motion"] {
-  --dl-accent-rgb: 225 29 72;
-  --dl-accent: #e11d48;
-  --dl-accent-hover: #be123c;
-  --dl-accent-soft: rgba(225, 29, 72, 0.10);
-
-  --dl-secondary-rgb: 234 88 12;
-  --dl-secondary: #ea580c;
-  --dl-secondary-hover: #c2410c;
-  --dl-secondary-soft: rgba(234, 88, 12, 0.10);
 }
 
 /* ==========================================================================
@@ -248,33 +149,6 @@ select,
 .dl-mono {
   font-family: var(--dl-font-mono);
   font-variant-numeric: tabular-nums;
-}
-
-.dl-card {
-  background-color: var(--dl-surface);
-  border: 1px solid var(--dl-border);
-  border-radius: var(--dl-radius-card);
-}
-
-.dl-control {
-  background-color: var(--dl-surface-2);
-  border: 1px solid var(--dl-border);
-  border-radius: var(--dl-radius-ctrl);
-  color: var(--dl-text);
-}
-
-.dl-btn-primary {
-  background-color: var(--dl-accent);
-  color: var(--dl-accent-contrast);
-  border: 1px solid transparent;
-  border-radius: var(--dl-radius-ctrl);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease;
-}
-
-.dl-btn-primary:hover:not(:disabled) {
-  background-color: var(--dl-accent-hover);
 }
 
 /* Sleek 8px Custom Scrollbars */

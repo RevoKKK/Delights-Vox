@@ -753,7 +753,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                                   type="button"
                                   disabled={modalBusy}
                                   onClick={() => void switchTake(chunk.index, take.id)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/10 px-2 py-1 text-[11px] font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:opacity-45"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/10 px-2 py-1 text-[11px] font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:opacity-45"
                                 >
                                   {isSwitchingTake ? "Switching..." : "Use Take"}
                                 </button>

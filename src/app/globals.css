@@ -2,16 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* RGB channel companion for Tailwind hover:bg-studio-accentHover alpha support */
-:root,
-[data-app="vox"] {
-  --dl-accent-hover-rgb: 165 180 252;
-}
-
-html.light[data-app="vox"],
-[data-theme="light"][data-app="vox"] {
-  --dl-accent-hover-rgb: 67 56 202;
-}
 
 html {
   scrollbar-gutter: stable;

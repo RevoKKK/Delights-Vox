@@ -235,7 +235,7 @@ export default function StoragePage() {
             type="button"
             onClick={() => void migrateLegacyAudio()}
             disabled={!migration?.pendingFiles || migrationBusy}
-            className="inline-flex items-center gap-2 rounded-xl border border-studio-accent/40 bg-studio-accent/15 px-3.5 py-2 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+            className="inline-flex items-center gap-2 rounded-xl border border-studio-accent/40 bg-studio-accent/15 px-3.5 py-2 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
           >
             <ArchiveRestore size={15} className={migrationBusy ? "animate-spin" : ""} />
             {migrationBusy ? "Migrating..." : "Migrate Audio"}
@@ -349,7 +349,7 @@ export default function StoragePage() {
                       <button
                         type="button"
                         onClick={() => void openFolder(folder)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-studio-accent/40 bg-studio-accent/12 px-3.5 py-2 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white sm:text-sm"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-studio-accent/40 bg-studio-accent/12 px-3.5 py-2 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast sm:text-sm"
                       >
                         <ExternalLink size={14} />
                         Open Folder

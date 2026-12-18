@@ -373,7 +373,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                   ? "Paste at least 10 characters of script to use Auto Add"
                   : `Auto-insert voice & pause tags using ${autoTagModel} without changing a single word`
             }
-            className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-accent/15 px-3 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-accent/15 px-3 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:cursor-not-allowed disabled:opacity-45"
           >
             {autoTagging ? <Loader2 size={12} className="animate-spin" /> : <WandSparkles size={12} />}
             {autoTagging ? "Adding Tags..." : "Auto Add"}

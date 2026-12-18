@@ -201,8 +201,10 @@ export function NativeAppBridge() {
             type="button"
             disabled={isClosing}
             onClick={() => void handleConfirmExit()}
-            className={`rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${
-              hasActiveGeneration ? "bg-amber-600 hover:bg-amber-500" : "bg-studio-accent hover:bg-studio-accentHover"
+            className={`rounded-xl px-4 py-2 text-sm font-semibold shadow-sm transition disabled:opacity-60 ${
+              hasActiveGeneration
+                ? "bg-amber-600 text-white hover:bg-amber-500"
+                : "bg-studio-accent text-studio-accentContrast hover:bg-studio-accentHover"
             }`}
           >
             {isClosing ? "Closing..." : hasActiveGeneration ? "Stop & Exit" : "Exit"}

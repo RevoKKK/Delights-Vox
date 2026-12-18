@@ -423,7 +423,7 @@ export function VoiceSettings({
                         disabled={cleanedPreviewLoading}
                         onClick={() => void toggleCleanedPreview()}
                         title="Play studio-cleaned reference (80Hz HPF + RMS trimmed + -18 dBFS)"
-                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-2.5 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-white disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-2.5 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:opacity-50"
                       >
                         {cleanedPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
                         {cleanedPreviewLoading ? "..." : cleanedPlaying ? "Stop" : "Cleaned"}
