@@ -20,6 +20,106 @@ const EN_SCALES = ["", "thousand", "million", "billion", "trillion"] as const;
 
 const MM_DIGITS = ["သုည", "တစ်", "နှစ်", "သုံး", "လေး", "ငါး", "ခြောက်", "ခုနစ်", "ရှစ်", "ကိုး"] as const;
 
+// Classifiers and units where standalone Burmese "၁၀" is pronounced "ဆယ်" instead of "တစ်ဆယ်"
+const BURMESE_TEN_UNITS = [
+  "ရာခိုင်နှုန်း",
+  "ကီလိုမီတာ",
+  "စင်တီမီတာ",
+  "မီလီမီတာ",
+  "ကီလိုဂရမ်",
+  "မီလီဂရမ်",
+  "မီလီလီတာ",
+  "ကျပ်သား",
+  "ပန်းကန်",
+  "ပုလင်း",
+  "ဘီလီယံ",
+  "မီလီယံ",
+  "စက္ကန့်",
+  "ချောင်း",
+  "ဒေါ်လာ",
+  "ကီလို",
+  "ဒီဂရီ",
+  "ယောက်",
+  "ကောင်",
+  "စောင်",
+  "ဆောင်",
+  "ပွင့်",
+  "နေရာ",
+  "ခေါက်",
+  "သောင်း",
+  "မိနစ်",
+  "နာရီ",
+  "ရာစု",
+  "လက်မ",
+  "မီတာ",
+  "ပိဿာ",
+  "လီတာ",
+  "ဂါလံ",
+  "ဂါလန်",
+  "ယူရို",
+  "ကုဋေ",
+  "ဂရမ်",
+  "မျိုး",
+  "ကြိမ်",
+  "ပိုင်း",
+  "ချက်",
+  "ချပ်",
+  "ပြား",
+  "လွှာ",
+  "ရွက်",
+  "ခွက်",
+  "ဇွန်း",
+  "ထုပ်",
+  "ထည်",
+  "ကွက်",
+  "တန်း",
+  "မှတ်",
+  "နှစ်",
+  "ကျပ်",
+  "ပေါင်",
+  "သိန်း",
+  "သန်း",
+  "ကိုက်",
+  "မိုင်",
+  "လုံး",
+  "အုပ်",
+  "ပုဒ်",
+  "စင်း",
+  "ခန်း",
+  "ထပ်",
+  "ဘူး",
+  "ဗူး",
+  "ဖွဲ့",
+  "ပတ်",
+  "ရက်",
+  "ဘတ်",
+  "ယွမ်",
+  "ယန်း",
+  "သား",
+  "ဧက",
+  "တန်",
+  "ဝပ်",
+  "ဗို့",
+  "ပါး",
+  "စီး",
+  "ပင်",
+  "စုံ",
+  "တွဲ",
+  "ဦး",
+  "ခု",
+  "ရံ",
+  "စု",
+  "ခါ",
+  "ဆ",
+  "လ",
+  "ပေ"
+] as const;
+
+const BURMESE_TEN_BEFORE_UNIT_REGEX = new RegExp(
+  `(?<![၀-၉.])၁၀([ \t]*)(?=(?:${BURMESE_TEN_UNITS.join("|")})(?![\p{M}]|[\u1000-\u1021]\u103A))`,
+  "gu"
+);
+
 const MYANMAR_ZERO_CODE = 0x1040;
 const MYANMAR_NINE_CODE = 0x1049;
 
@@ -322,10 +422,14 @@ export function convertSpokenNumbers(text: string): {
   out = out.replace(
     /([၀-၉]{1,3}(?:,[၀-၉]{3})+|[၀-၉]+)(?:\.([၀-၉]+))?%/g,
     (match, intPart: string, fracPart: string | undefined, offset: number, full: string) => {
+      const numeric = Number(burmeseDigitsToAscii(intPart).replace(/,/g, ""));
+      const isTen = !fracPart && numeric === 10;
       const numWords = fracPart
         ? burmeseDecimalWords(intPart, fracPart)
-        : integerToBurmeseWords(Number(burmeseDigitsToAscii(intPart).replace(/,/g, "")));
-      const spoken = `${numWords} ရာခိုင်နှုန်း`;
+        : isTen
+          ? "ဆယ်"
+          : integerToBurmeseWords(numeric);
+      const spoken = isTen ? "ဆယ်ရာခိုင်နှုန်း" : `${numWords} ရာခိုင်နှုန်း`;
       record(match, spoken, "Percentage (Burmese)");
       return padForNeighbor(spoken, full, offset, match.length);
     }
@@ -362,6 +466,17 @@ export function convertSpokenNumbers(text: string): {
       const spoken = integerToEnglishWords(numeric);
       record(match, spoken, "Number (English)");
       return padForNeighbor(spoken, full, offset, match.length);
+    }
+  );
+
+  // 4.5. Standalone Burmese "၁၀" before a classifier/unit -> "ဆယ်" + unit (e.g. "၁၀ ခု" -> "ဆယ်ခု")
+  out = out.replace(
+    BURMESE_TEN_BEFORE_UNIT_REGEX,
+    (_match, _space: string, offset: number, full: string) => {
+      const before = offset > 0 ? full[offset - 1] : "";
+      const lead = isMyanmarChar(before) ? " " : "";
+      record("၁၀", "ဆယ်", "Number before unit (Burmese)");
+      return `${lead}ဆယ်`;
     }
   );
 
