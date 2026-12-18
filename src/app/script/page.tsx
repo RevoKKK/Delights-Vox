@@ -466,7 +466,7 @@ export default function ScriptPage() {
                 type="button"
                 disabled={Boolean(scriptError) || status === "rewriting"}
                 onClick={rewriteScript}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00AEB7] to-[#06B6D4] px-5 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#00AEB7]/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent hover:bg-studio-accentHover px-5 py-3.5 text-sm font-semibold text-white shadow-md shadow-studio-accent/25 transition disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
               >
                 {status === "rewriting" ? <Loader2 size={17} className="animate-spin" /> : <Sparkles size={17} />}
                 {status === "rewriting" ? "Rewriting..." : "Rewrite Narration"}

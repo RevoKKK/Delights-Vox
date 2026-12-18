@@ -24,7 +24,7 @@ export function GenerateButton({
         disabled={disabled}
         onClick={onClick}
         title={disabled ? disabledReason : "Generate audio (Ctrl+Enter)"}
-        className="group inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#00AEB7] to-[#06B6D4] px-5 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#00AEB7]/20 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none disabled:hover:brightness-100"
+        className="group inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-studio-accent hover:bg-studio-accentHover px-5 py-3.5 text-sm font-semibold text-white shadow-md shadow-studio-accent/25 transition active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
       >
         {loading ? <Loader2 size={17} className="animate-spin" /> : <WandSparkles size={17} />}
         <span>{loading ? "Generating..." : engineLabel}</span>

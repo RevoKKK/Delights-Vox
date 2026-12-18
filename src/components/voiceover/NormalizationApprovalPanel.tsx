@@ -129,7 +129,7 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
                   <mark
                     key={index}
                     title={`${segment.change.source} → ${segment.change.spoken} (${segment.change.reason})`}
-                    className="rounded bg-cyan-500/20 px-1 py-0.5 font-semibold text-cyan-800 ring-1 ring-cyan-500/40 dark:bg-cyan-400/20 dark:text-cyan-200"
+                    className="rounded bg-studio-secondary/15 px-1 py-0.5 font-semibold text-studio-text ring-1 ring-studio-secondary/45"
                   >
                     {segment.text}
                   </mark>
@@ -149,8 +149,8 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
                   className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] text-studio-muted"
                 >
                   <span className="font-medium text-studio-text">{change.source}</span>
-                  <span className="text-studio-accent">→</span>
-                  <span className="font-medium text-studio-accent">{change.spoken}</span>
+                  <span className="text-studio-secondary">→</span>
+                  <span className="font-medium text-studio-secondary">{change.spoken}</span>
                 </span>
               ))}
               {displayedChanges.length > 12 && (

@@ -73,24 +73,33 @@ function New-BrandLogoBitmap([int]$Size = 512) {
         [float]$scale = $Size / 64.0
         $g.ScaleTransform($scale, $scale)
 
-        # Studio Teal rounded square background
+        # Obsidian #13161F squircle with subtle Electric Violet glow & border
         $bgPath = New-RoundedRectPath 2.0 2.0 60.0 60.0 16.0
-        $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        $baseBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 19, 22, 31))
+        $g.FillPath($baseBrush, $bgPath)
+        $baseBrush.Dispose()
+
+        $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $glowPath.AddEllipse(4.0, 4.0, 56.0, 56.0)
+        $glowBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($glowPath)
+        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(95, 168, 85, 247)
+        $glowBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 19, 22, 31))
+        $g.SetClip($bgPath)
+        $g.FillPath($glowBrush, $glowPath)
+        $g.ResetClip()
+        $glowBrush.Dispose()
+        $glowPath.Dispose()
+
+        $borderBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
             (New-Object System.Drawing.PointF(6.0, 4.0)),
             (New-Object System.Drawing.PointF(58.0, 60.0)),
-            [System.Drawing.Color]::FromArgb(255, 6, 182, 212),
-            [System.Drawing.Color]::FromArgb(255, 8, 145, 178)
+            [System.Drawing.Color]::FromArgb(185, 168, 85, 247),
+            [System.Drawing.Color]::FromArgb(125, 244, 114, 182)
         )
-        $blend = New-Object System.Drawing.Drawing2D.ColorBlend(3)
-        $blend.Colors = @(
-            [System.Drawing.Color]::FromArgb(255, 6, 182, 212),
-            [System.Drawing.Color]::FromArgb(255, 0, 174, 183),
-            [System.Drawing.Color]::FromArgb(255, 8, 145, 178)
-        )
-        $blend.Positions = @([float]0.0, [float]0.52, [float]1.0)
-        $bgBrush.InterpolationColors = $blend
-        $g.FillPath($bgBrush, $bgPath)
-        $bgBrush.Dispose()
+        $borderPen = New-Object System.Drawing.Pen($borderBrush, 1.6)
+        $g.DrawPath($borderPen, $bgPath)
+        $borderPen.Dispose()
+        $borderBrush.Dispose()
         $bgPath.Dispose()
 
         # White microphone capsule
@@ -100,8 +109,8 @@ function New-BrandLogoBitmap([int]$Size = 512) {
         $micPath.Dispose()
         $whiteBrush.Dispose()
 
-        # Studio Teal microphone grille cutouts
-        $cutBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 174, 183))
+        # Obsidian microphone grille cutouts
+        $cutBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 19, 22, 31))
         foreach ($gy in @(20.4, 24.0, 27.6)) {
             $leftSlot = New-RoundedRectPath 24.5 ([float]$gy) 5.2 1.9 0.95
             $rightSlot = New-RoundedRectPath 34.3 ([float]$gy) 5.2 1.9 0.95

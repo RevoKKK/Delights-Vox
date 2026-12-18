@@ -126,7 +126,7 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
 
               {(engineStatus.phase === "loading" || engineStatus.phase === "checking") && (
                 <div className="h-[3px] w-full overflow-hidden bg-studio-border/60">
-                  <div className="studio-indeterminate-bar h-full w-1/3 rounded-full bg-gradient-to-r from-[#06B6D4] via-[#00AEB7] to-[#06B6D4]" />
+                  <div className="studio-indeterminate-bar h-full w-1/3 rounded-full bg-gradient-to-r from-studio-accent via-studio-secondary to-studio-accent" />
                 </div>
               )}
             </div>

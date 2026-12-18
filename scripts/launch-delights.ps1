@@ -319,15 +319,15 @@ $splash.Add_Paint({
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
 
-    $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(38, 48, 68), 1)
+    $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(40, 46, 63), 1)
     $g.DrawRectangle($borderPen, 0, 0, $sender.Width - 1, $sender.Height - 1)
     $borderPen.Dispose()
 
     $topBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         (New-Object System.Drawing.Point(0, 0)),
         (New-Object System.Drawing.Point($sender.Width, 0)),
-        [System.Drawing.Color]::FromArgb(255, 6, 182, 212),
-        [System.Drawing.Color]::FromArgb(255, 0, 174, 183)
+        [System.Drawing.Color]::FromArgb(255, 168, 85, 247),
+        [System.Drawing.Color]::FromArgb(255, 244, 114, 182)
     )
     $g.FillRectangle($topBrush, 0, 0, $sender.Width, 3)
     $topBrush.Dispose()
@@ -341,9 +341,9 @@ $splash.Add_Paint({
     $statFont  = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Regular)
     $verFont   = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
 
-    $titleBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(241, 245, 249))
-    $subBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(34, 211, 238))
-    $statBrush  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(148, 163, 184))
+    $titleBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(243, 244, 246))
+    $subBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(192, 132, 252))
+    $statBrush  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(142, 151, 168))
     $verBrush   = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(100, 116, 139))
 
     $g.DrawString("Delights Vox", $titleFont, $titleBrush, 98, 35)
@@ -360,7 +360,7 @@ $splash.Add_Paint({
     $titleBrush.Dispose(); $subBrush.Dispose(); $statBrush.Dispose(); $verBrush.Dispose()
 
     $trackX = 28; $trackY = 136; $trackW = 364; $trackH = 6
-    $trackBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(30, 41, 59))
+    $trackBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, 32, 45))
     $g.FillRectangle($trackBrush, $trackX, $trackY, $trackW, $trackH)
     $trackBrush.Dispose()
 
@@ -375,8 +375,8 @@ $splash.Add_Paint({
         $pillBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
             (New-Object System.Drawing.Point($trackX, $trackY)),
             (New-Object System.Drawing.Point($trackX + $trackW, $trackY)),
-            [System.Drawing.Color]::FromArgb(255, 6, 182, 212),
-            [System.Drawing.Color]::FromArgb(255, 0, 174, 183)
+            [System.Drawing.Color]::FromArgb(255, 168, 85, 247),
+            [System.Drawing.Color]::FromArgb(255, 244, 114, 182)
         )
         $g.FillRectangle($pillBrush, $clipStart, $trackY, $drawW, $trackH)
         $pillBrush.Dispose()

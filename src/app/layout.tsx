@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { EngineStatusProvider } from "@/components/layout/EngineStatusProvider";
 import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { StudioAppFrame } from "@/components/layout/StudioPageShell";
+import "./delights-theme.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,17 +15,22 @@ const themeInitScript = `
   try {
     var saved = localStorage.getItem("delights-vox-theme");
     var isLight = saved === "light";
-    document.documentElement.classList.toggle("dark", !isLight);
-    document.documentElement.style.colorScheme = isLight ? "light" : "dark";
+    var root = document.documentElement;
+    root.classList.toggle("dark", !isLight);
+    root.classList.toggle("light", isLight);
+    root.dataset.theme = isLight ? "light" : "dark";
+    root.style.colorScheme = isLight ? "light" : "dark";
   } catch (e) {
     document.documentElement.classList.add("dark");
+    document.documentElement.classList.remove("light");
+    document.documentElement.dataset.theme = "dark";
   }
 })();
 `;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" data-app="vox" className="dark" data-theme="dark" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

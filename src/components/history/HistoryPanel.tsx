@@ -161,7 +161,7 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
             <div className="group relative flex h-5 w-full items-center">
               <div className="pointer-events-none h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700/60">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#06B6D4] to-[#00AEB7]"
+                  className="h-full rounded-full bg-gradient-to-r from-studio-accent to-studio-secondary"
                   style={{ width: `${progress}%` }}
                 />
               </div>

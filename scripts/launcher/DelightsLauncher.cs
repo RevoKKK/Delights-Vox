@@ -92,13 +92,13 @@ namespace DelightsLauncher
 
     internal sealed class NativeExitDialog : Form
     {
-        private readonly Color bgInk = Color.FromArgb(10, 13, 20);
-        private readonly Color bgCard = Color.FromArgb(18, 23, 34);
-        private readonly Color borderMuted = Color.FromArgb(42, 54, 76);
-        private readonly Color accentTeal = Color.FromArgb(0, 174, 183);
-        private readonly Color accentTealHover = Color.FromArgb(6, 182, 212);
-        private readonly Color textPrimary = Color.FromArgb(241, 245, 249);
-        private readonly Color textMuted = Color.FromArgb(148, 163, 184);
+        private readonly Color bgInk = Color.FromArgb(11, 13, 18);
+        private readonly Color bgCard = Color.FromArgb(19, 22, 31);
+        private readonly Color borderMuted = Color.FromArgb(40, 46, 63);
+        private readonly Color accentViolet = Color.FromArgb(168, 85, 247);
+        private readonly Color accentVioletHover = Color.FromArgb(192, 132, 252);
+        private readonly Color textPrimary = Color.FromArgb(243, 244, 246);
+        private readonly Color textMuted = Color.FromArgb(142, 151, 168);
 
         public NativeExitDialog(Icon appIcon)
         {
@@ -151,8 +151,8 @@ namespace DelightsLauncher
             exitBtn.Text = "Exit";
             exitBtn.FlatStyle = FlatStyle.Flat;
             exitBtn.FlatAppearance.BorderSize = 0;
-            exitBtn.FlatAppearance.MouseOverBackColor = accentTealHover;
-            exitBtn.BackColor = accentTeal;
+            exitBtn.FlatAppearance.MouseOverBackColor = accentVioletHover;
+            exitBtn.BackColor = accentViolet;
             exitBtn.ForeColor = Color.White;
             exitBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             exitBtn.Location = new Point(292, 120);
@@ -171,14 +171,14 @@ namespace DelightsLauncher
 
     internal sealed class FirstRunSetupForm : Form
     {
-        private readonly Color bgInk = Color.FromArgb(10, 13, 20);
-        private readonly Color bgCard = Color.FromArgb(18, 23, 34);
-        private readonly Color bgCardSelected = Color.FromArgb(14, 34, 44);
-        private readonly Color borderMuted = Color.FromArgb(42, 54, 76);
-        private readonly Color accentTeal = Color.FromArgb(0, 174, 183);
-        private readonly Color accentTealHover = Color.FromArgb(6, 182, 212);
-        private readonly Color textPrimary = Color.FromArgb(241, 245, 249);
-        private readonly Color textMuted = Color.FromArgb(148, 163, 184);
+        private readonly Color bgInk = Color.FromArgb(11, 13, 18);
+        private readonly Color bgCard = Color.FromArgb(19, 22, 31);
+        private readonly Color bgCardSelected = Color.FromArgb(28, 32, 45);
+        private readonly Color borderMuted = Color.FromArgb(40, 46, 63);
+        private readonly Color accentViolet = Color.FromArgb(168, 85, 247);
+        private readonly Color accentVioletHover = Color.FromArgb(192, 132, 252);
+        private readonly Color textPrimary = Color.FromArgb(243, 244, 246);
+        private readonly Color textMuted = Color.FromArgb(142, 151, 168);
 
         private Panel fastCard;
         private Panel fullCard;
@@ -279,8 +279,8 @@ namespace DelightsLauncher
             startBtn.Text = "Start Setup";
             startBtn.FlatStyle = FlatStyle.Flat;
             startBtn.FlatAppearance.BorderSize = 0;
-            startBtn.FlatAppearance.MouseOverBackColor = accentTealHover;
-            startBtn.BackColor = accentTeal;
+            startBtn.FlatAppearance.MouseOverBackColor = accentVioletHover;
+            startBtn.BackColor = accentViolet;
             startBtn.ForeColor = Color.White;
             startBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             startBtn.Location = new Point(400, 354);
@@ -343,7 +343,7 @@ namespace DelightsLauncher
             card.Paint += delegate(object sender, PaintEventArgs e)
             {
                 bool active = rb.Checked;
-                Color borderColor = active ? accentTeal : borderMuted;
+                Color borderColor = active ? accentViolet : borderMuted;
                 int thickness = active ? 2 : 1;
                 using (Pen pen = new Pen(borderColor, thickness))
                 {
@@ -415,8 +415,8 @@ namespace DelightsLauncher
             this.logFilePath = Path.Combine(repoRoot, "data", "logs", "next-studio.log");
 
             Text = "Delights Vox";
-            BackColor = Color.FromArgb(10, 13, 20);
-            ForeColor = Color.FromArgb(241, 245, 249);
+            BackColor = Color.FromArgb(11, 13, 18);
+            ForeColor = Color.FromArgb(243, 244, 246);
             MinimumSize = new Size(980, 660);
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1340, 860);
@@ -432,7 +432,7 @@ namespace DelightsLauncher
             webView = new WebView2();
             webView.Dock = DockStyle.Fill;
             webView.Visible = false;
-            webView.DefaultBackgroundColor = Color.FromArgb(14, 20, 32);
+            webView.DefaultBackgroundColor = Color.FromArgb(11, 13, 18);
             Controls.Add(webView);
             splashPanel.BringToFront();
 
@@ -448,7 +448,7 @@ namespace DelightsLauncher
         {
             splashPanel = new Panel();
             splashPanel.Dock = DockStyle.Fill;
-            splashPanel.BackColor = Color.FromArgb(10, 13, 20);
+            splashPanel.BackColor = Color.FromArgb(11, 13, 18);
 
             TableLayoutPanel centerLayout = new TableLayoutPanel();
             centerLayout.Dock = DockStyle.Fill;
@@ -460,15 +460,15 @@ namespace DelightsLauncher
 
             Panel card = new Panel();
             card.Size = new Size(380, 118);
-            card.BackColor = Color.FromArgb(18, 23, 34);
+            card.BackColor = Color.FromArgb(19, 22, 31);
             card.Anchor = AnchorStyles.None;
             card.Paint += delegate(object sender, PaintEventArgs e)
             {
-                using (Pen pen = new Pen(Color.FromArgb(38, 48, 68), 1))
+                using (Pen pen = new Pen(Color.FromArgb(40, 46, 63), 1))
                 {
                     e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
                 }
-                using (SolidBrush brush = new SolidBrush(Color.FromArgb(0, 174, 183)))
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(168, 85, 247)))
                 {
                     e.Graphics.FillRectangle(brush, 0, 0, card.Width, 3);
                 }
@@ -477,7 +477,7 @@ namespace DelightsLauncher
             Label title = new Label();
             title.Text = "Delights Vox";
             title.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
-            title.ForeColor = Color.FromArgb(241, 245, 249);
+            title.ForeColor = Color.FromArgb(243, 244, 246);
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Location = new Point(16, 22);
             title.Size = new Size(348, 32);
@@ -486,7 +486,7 @@ namespace DelightsLauncher
             splashStatusLabel = new Label();
             splashStatusLabel.Text = "Starting local studio engine...";
             splashStatusLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-            splashStatusLabel.ForeColor = Color.FromArgb(148, 163, 184);
+            splashStatusLabel.ForeColor = Color.FromArgb(142, 151, 168);
             splashStatusLabel.TextAlign = ContentAlignment.MiddleCenter;
             splashStatusLabel.Location = new Point(16, 60);
             splashStatusLabel.Size = new Size(348, 26);
@@ -709,7 +709,7 @@ namespace DelightsLauncher
             {
                 bool isLight = msg.Contains("\"light\"");
                 NativeWin32.SetDarkTitleBar(Handle, !isLight);
-                Color themeBg = isLight ? Color.FromArgb(246, 248, 252) : Color.FromArgb(14, 20, 32);
+                Color themeBg = isLight ? Color.FromArgb(247, 248, 250) : Color.FromArgb(11, 13, 18);
                 BackColor = themeBg;
                 if (webView != null) { webView.DefaultBackgroundColor = themeBg; }
             }

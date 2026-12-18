@@ -59,6 +59,8 @@ export function AppHeader() {
 
   useEffect(() => {
     const isLight = document.documentElement.classList.contains("dark") === false;
+    document.documentElement.classList.toggle("light", isLight);
+    document.documentElement.dataset.theme = isLight ? "light" : "dark";
     setTheme(isLight ? "light" : "dark");
     try {
       if (localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1") {
@@ -74,6 +76,8 @@ export function AppHeader() {
       const next = current === "dark" ? "light" : "dark";
       const isDark = next === "dark";
       document.documentElement.classList.toggle("dark", isDark);
+      document.documentElement.classList.toggle("light", !isDark);
+      document.documentElement.dataset.theme = next;
       document.documentElement.style.colorScheme = next;
       try {
         localStorage.setItem(THEME_STORAGE_KEY, next);

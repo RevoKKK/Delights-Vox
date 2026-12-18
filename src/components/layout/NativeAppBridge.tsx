@@ -157,7 +157,7 @@ export function NativeAppBridge() {
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
               hasActiveGeneration
                 ? "border-amber-500/40 bg-amber-500/15 text-amber-500"
-                : "border-cyan-500/30 bg-cyan-500/10 text-cyan-500"
+                : "border-studio-accent/35 bg-studio-accent/15 text-studio-accent"
             }`}
           >
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -202,7 +202,7 @@ export function NativeAppBridge() {
             disabled={isClosing}
             onClick={() => void handleConfirmExit()}
             className={`rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${
-              hasActiveGeneration ? "bg-amber-600 hover:bg-amber-500" : "bg-[#00AEB7] hover:bg-[#06B6D4]"
+              hasActiveGeneration ? "bg-amber-600 hover:bg-amber-500" : "bg-studio-accent hover:bg-studio-accentHover"
             }`}
           >
             {isClosing ? "Closing..." : hasActiveGeneration ? "Stop & Exit" : "Exit"}
