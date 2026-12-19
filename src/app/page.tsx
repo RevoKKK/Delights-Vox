@@ -4,7 +4,7 @@ import { CheckCircle2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChunkEditorModal } from "@/components/history/ChunkEditorModal";
 import { StudioPageShell } from "@/components/layout/StudioPageShell";
-import { useVoiceWorkspace } from "@/components/layout/VoiceWorkspaceProvider";
+import { useVoiceWorkspace } from "@/contexts/VoiceWorkspaceProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AudioPreview } from "@/components/voiceover/AudioPreview";
 import { GenerateButton } from "@/components/voiceover/GenerateButton";

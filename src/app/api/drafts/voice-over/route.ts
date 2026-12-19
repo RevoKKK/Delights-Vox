@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { deleteVoiceOverDraft, readVoiceOverDraft, saveVoiceOverDraft } from "@/lib/storage/draft-store";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
 
 export const runtime = "nodejs";
 

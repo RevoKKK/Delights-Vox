@@ -1,4 +1,4 @@
-import type { LanguageDetectionResult } from "./types";
+import type { LanguageDetectionResult } from "../types";
 
 const languageLabels: Record<LanguageDetectionResult["code"], string> = {
   unknown: "Unknown",

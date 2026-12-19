@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
-import { detectAudioFileFormat } from "@/lib/audio-utils";
+import { detectAudioFileFormat } from "@/lib/audio/audio-utils";
 import { buildContentDisposition, safePathInside } from "@/lib/file-utils";
 import { findAudioFileAcrossProjects, findProjectDirSync, getProjectStudioDir } from "@/lib/storage/project-store";
 

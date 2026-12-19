@@ -2,7 +2,7 @@
 
 import { Download, Plus, Save, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import { normalizeBurmeseScript } from "@/lib/burmese-normalizer";
+import { normalizeBurmeseScript } from "@/lib/script/burmese-normalizer";
 import type { BurmeseLexiconEntry } from "@/lib/types";
 
 interface BurmeseLexiconModalProps {

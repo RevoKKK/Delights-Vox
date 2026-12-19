@@ -10,7 +10,7 @@ import {
   sanitizeProjectSegment,
   wordCount
 } from "../file-utils";
-import { parseMarkdown, serializeMarkdown } from "../markdown-utils";
+import { parseMarkdown, serializeMarkdown } from "../script/markdown-utils";
 
 export const JOB_ID_REGEX = /^job_[a-zA-Z0-9_-]+$/;
 

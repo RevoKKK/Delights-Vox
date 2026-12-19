@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { normalizeBurmeseScript } from "@/lib/burmese-normalizer";
+import { normalizeBurmeseScript } from "@/lib/script/burmese-normalizer";
 import { readBurmeseLexicon } from "@/lib/storage/burmese-lexicon-store";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
 
 export const runtime = "nodejs";
 

@@ -19,7 +19,7 @@ import {
   trimSilenceEdges,
   validatePcm24MasterFile,
   type PcmWavConversionResult
-} from "../audio-utils";
+} from "../audio/audio-utils";
 import {
   buildEmotionControlPrompt,
   formatTextWithVoxCPM2Vocalizations,
@@ -32,10 +32,10 @@ import {
   type TaggedScriptChunk,
   type VoiceEmotion,
   type VoiceVocalization
-} from "../emotion-tags";
+} from "../script/emotion-tags";
 import { checkpointsDir, ensureDataDirs, idStamp, safePathInside, sanitizeFilename } from "../file-utils";
 import { buildProjectAudioFilename, findProjectDirSync, getProjectStudioDir } from "../storage/project-store";
-import { REMOTE_TTS_CHUNK_CHARACTERS, REMOTE_TTS_SENTENCE_MAX_CHARACTERS } from "../script-limits";
+import { REMOTE_TTS_CHUNK_CHARACTERS, REMOTE_TTS_SENTENCE_MAX_CHARACTERS } from "../script/script-limits";
 import type { GenerateVoiceInput, GenerateVoiceResult, LoudnessTarget, ReferenceAudioPayload } from "../types";
 import { appendGenerationLog } from "../storage/generation-log";
 import {

@@ -8,7 +8,7 @@ import {
   isLocalEndpointUrl,
   useEngineStatus,
   type ProviderHealthStatus
-} from "@/components/layout/EngineStatusProvider";
+} from "@/contexts/EngineStatusProvider";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 
 const healthLabel: Record<ProviderHealthStatus, string> = {

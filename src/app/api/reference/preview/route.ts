@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { preprocessReferenceAudioBuffer } from "@/lib/audio-utils";
+import { preprocessReferenceAudioBuffer } from "@/lib/audio/audio-utils";
 import { getVoiceProfile } from "@/lib/storage/voice-profile-store";
 
 export const runtime = "nodejs";

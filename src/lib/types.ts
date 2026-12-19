@@ -1,4 +1,4 @@
-import type { StyleIntensity, VoiceEmotion, VoiceVocalization } from "./emotion-tags";
+import type { StyleIntensity, VoiceEmotion, VoiceVocalization } from "./script/emotion-tags";
 
 export type { StyleIntensity, VoiceEmotion, VoiceVocalization };
 

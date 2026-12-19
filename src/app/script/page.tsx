@@ -18,14 +18,14 @@ import {
   X
 } from "lucide-react";
 import { StudioPageShell } from "@/components/layout/StudioPageShell";
-import { INLINE_TAG_REGEX, stripInlineEmotionTags } from "@/lib/emotion-tags";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import { INLINE_TAG_REGEX, stripInlineEmotionTags } from "@/lib/script/emotion-tags";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
 import {
   DEFAULT_REWRITE_MODEL,
   GEMINI_REWRITE_MODELS,
   type GeminiModelOption,
   type GeminiRewriteModel
-} from "@/lib/script-rewrite";
+} from "@/lib/script/script-rewrite";
 
 type RewriteStatus = "idle" | "rewriting" | "completed" | "failed";
 type SyncStatus = "idle" | "syncing" | "synced" | "failed";

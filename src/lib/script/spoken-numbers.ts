@@ -1,4 +1,4 @@
-import type { BurmeseNormalizationChange } from "./types";
+import type { BurmeseNormalizationChange } from "../types";
 
 const MAX_LOGGED_NUMBER_CHANGES = 80;
 

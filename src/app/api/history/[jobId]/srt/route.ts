@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildContentDisposition } from "@/lib/file-utils";
-import { buildSrtFromManifest, type SrtPreset } from "@/lib/srt-utils";
+import { buildSrtFromManifest, type SrtPreset } from "@/lib/audio/srt-utils";
 import { readJobChunkManifest, validateJobId } from "@/lib/storage/job-chunk-store";
 
 export const runtime = "nodejs";

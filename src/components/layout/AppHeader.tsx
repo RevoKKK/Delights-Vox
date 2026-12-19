@@ -14,7 +14,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import packageJson from "../../../package.json";
-import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
+import { useEngineStatus } from "@/contexts/EngineStatusProvider";
 import { StorageDataModal } from "@/components/layout/StorageDataModal";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";

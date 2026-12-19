@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { atomicWriteFile, ensureDataDirs, idStamp, localIsoString, readMarkdownFiles, safeJoin, scriptsDir, wordCount } from "../file-utils";
-import { parseMarkdown, serializeMarkdown, toNumber } from "../markdown-utils";
+import { parseMarkdown, serializeMarkdown, toNumber } from "../script/markdown-utils";
 import type { ScriptRecord } from "../types";
 
 export async function saveScript(input: { title?: string; script: string }) {

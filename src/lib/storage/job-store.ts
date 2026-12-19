@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteFile, ensureDataDirs, idStamp, localIsoString, projectsDir } from "../file-utils";
-import { parseMarkdown, serializeMarkdown, toNumber } from "../markdown-utils";
+import { parseMarkdown, serializeMarkdown, toNumber } from "../script/markdown-utils";
 import type { JobRecord, LoudnessTarget, OutputFormat, VoiceEmotion } from "../types";
 import { readListeningReview } from "./listening-review-store";
 import {

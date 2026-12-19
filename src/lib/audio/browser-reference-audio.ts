@@ -1,4 +1,4 @@
-import type { ReferenceQualityReport } from "./types";
+import type { ReferenceQualityReport } from "../types";
 
 export type ReferenceQualityMetrics = Pick<
   ReferenceQualityReport,

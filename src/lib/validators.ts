@@ -5,9 +5,9 @@ import {
   STYLE_INTENSITIES,
   VOICE_EMOTIONS,
   type VoiceEmotion
-} from "./emotion-tags";
-import { detectScriptLanguage } from "./language-utils";
-import { MAX_SCRIPT_CHARACTERS } from "./script-limits";
+} from "./script/emotion-tags";
+import { detectScriptLanguage } from "./script/language-utils";
+import { MAX_SCRIPT_CHARACTERS } from "./script/script-limits";
 
 const referenceAudioSchema = z.object({
   dataUrl: z.string().startsWith("data:audio/", "Reference audio must be an audio data URL"),

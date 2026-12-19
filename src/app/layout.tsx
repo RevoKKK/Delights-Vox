@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { EngineStatusProvider } from "@/components/layout/EngineStatusProvider";
+import { EngineStatusProvider } from "@/contexts/EngineStatusProvider";
 import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { StudioAppFrame } from "@/components/layout/StudioPageShell";
-import { VoiceWorkspaceProvider } from "@/components/layout/VoiceWorkspaceProvider";
+import { VoiceWorkspaceProvider } from "@/contexts/VoiceWorkspaceProvider";
 import "./delights-theme.css";
 import "./globals.css";
 

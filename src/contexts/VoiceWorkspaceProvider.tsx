@@ -10,13 +10,13 @@ import {
   useState,
   type ReactNode
 } from "react";
-import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
+import { useEngineStatus } from "@/contexts/EngineStatusProvider";
 import type { StudioStatus } from "@/components/voiceover/StatusPanel";
-import { analyzeReferenceAudio } from "@/lib/browser-reference-audio";
-import { stripInlineEmotionTags } from "@/lib/emotion-tags";
-import { detectScriptLanguage } from "@/lib/language-utils";
-import { preflightProvider } from "@/lib/provider-capabilities";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+import { analyzeReferenceAudio } from "@/lib/audio/browser-reference-audio";
+import { stripInlineEmotionTags } from "@/lib/script/emotion-tags";
+import { detectScriptLanguage } from "@/lib/script/language-utils";
+import { preflightProvider } from "@/lib/providers/provider-capabilities";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
 import type {
   BurmeseNormalizationResult,
   CloneMode,

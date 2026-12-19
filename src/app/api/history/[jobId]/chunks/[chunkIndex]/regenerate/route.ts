@@ -6,7 +6,7 @@ import {
   parseVoiceVocalization,
   type VoiceVocalization,
   type VoiceEmotion
-} from "@/lib/emotion-tags";
+} from "@/lib/script/emotion-tags";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
 import { regenerateSingleJobChunk } from "@/lib/providers/voxcpm2-provider";
 

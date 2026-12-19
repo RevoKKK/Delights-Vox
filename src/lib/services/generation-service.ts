@@ -1,8 +1,8 @@
-import { stripInlineEmotionTags } from "@/lib/emotion-tags";
+import { stripInlineEmotionTags } from "@/lib/script/emotion-tags";
 import { idStamp, localIsoString, pruneStaleCheckpoints } from "@/lib/file-utils";
-import { detectScriptLanguage } from "@/lib/language-utils";
-import { normalizeBurmeseScript } from "@/lib/burmese-normalizer";
-import { preflightProvider } from "@/lib/provider-capabilities";
+import { detectScriptLanguage } from "@/lib/script/language-utils";
+import { normalizeBurmeseScript } from "@/lib/script/burmese-normalizer";
+import { preflightProvider } from "@/lib/providers/provider-capabilities";
 import { getProvider } from "@/lib/providers";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
 import { createJobId, saveJob } from "@/lib/storage/job-store";

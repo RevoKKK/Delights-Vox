@@ -17,11 +17,11 @@ import {
   useEngineStatus,
   type ProviderHealth,
   type ProviderHealthStatus
-} from "@/components/layout/EngineStatusProvider";
+} from "@/contexts/EngineStatusProvider";
 import { BurmeseLexiconModal } from "@/components/voiceover/BurmeseLexiconModal";
 import { EngineSelector } from "@/components/voiceover/EngineSelector";
-import { EMOTION_PRESETS } from "@/lib/emotion-tags";
-import { assessReferenceAudio } from "@/lib/reference-audio-quality";
+import { EMOTION_PRESETS } from "@/lib/script/emotion-tags";
+import { assessReferenceAudio } from "@/lib/audio/reference-audio-quality";
 import type {
   CloneMode,
   LoudnessTarget,

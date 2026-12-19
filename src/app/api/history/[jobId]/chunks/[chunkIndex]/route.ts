@@ -5,7 +5,7 @@ import {
   MAX_CHUNK_SPEED,
   MIN_CHUNK_SPEED,
   timeStretchPcm24WavBuffer
-} from "@/lib/audio-utils";
+} from "@/lib/audio/audio-utils";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
 import { switchJobChunkTake, updateJobChunkPause, updateJobChunkSpeed } from "@/lib/providers/voxcpm2-provider";
 import { readJobChunkManifest, resolveJobChunkWavPath } from "@/lib/storage/job-chunk-store";

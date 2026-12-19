@@ -6,7 +6,7 @@ import {
   EMOTION_PRESETS,
   normalizeVoiceEmotion,
   VOCALIZATION_PRESETS
-} from "@/lib/emotion-tags";
+} from "@/lib/script/emotion-tags";
 import type { VoiceEmotion, VoiceVocalization } from "@/lib/types";
 
 interface ChunkTakeItem {

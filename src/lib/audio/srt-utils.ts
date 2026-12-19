@@ -1,6 +1,6 @@
 import { getPunctuationAwarePauseMilliseconds } from "./audio-utils";
-import { stripInlineEmotionTags } from "./emotion-tags";
-import type { JobChunkManifest } from "./storage/job-chunk-store";
+import { stripInlineEmotionTags } from "../script/emotion-tags";
+import type { JobChunkManifest } from "../storage/job-chunk-store";
 
 export type SrtPreset = "youtube" | "tiktok";
 

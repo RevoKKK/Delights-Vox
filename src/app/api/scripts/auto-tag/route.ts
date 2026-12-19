@@ -7,9 +7,9 @@ import {
   stripInlineEmotionTags,
   VOCALIZATION_PRESETS,
   VOXCPM2_VOCALIZATION_TAGS
-} from "@/lib/emotion-tags";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
-import { DEFAULT_AUTO_TAG_MODEL, isValidGeminiModelId } from "@/lib/script-rewrite";
+} from "@/lib/script/emotion-tags";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
+import { DEFAULT_AUTO_TAG_MODEL, isValidGeminiModelId } from "@/lib/script/script-rewrite";
 import { getGeminiApiKey } from "@/lib/storage/env-store";
 
 export const runtime = "nodejs";

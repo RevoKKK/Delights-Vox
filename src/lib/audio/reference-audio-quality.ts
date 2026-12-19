@@ -1,4 +1,4 @@
-import type { ReferenceAudioAssessment, ReferenceAudioPayload } from "./types";
+import type { ReferenceAudioAssessment, ReferenceAudioPayload } from "../types";
 
 export function assessReferenceAudio(referenceAudio?: Pick<ReferenceAudioPayload, "durationSeconds" | "size">): ReferenceAudioAssessment {
   if (!referenceAudio) {

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { clampChunkSpeed } from "../audio-utils";
-import { normalizeStyleIntensity, normalizeVoiceEmotion } from "../emotion-tags";
+import { clampChunkSpeed } from "../audio/audio-utils";
+import { normalizeStyleIntensity, normalizeVoiceEmotion } from "../script/emotion-tags";
 import { sanitizeFilename } from "../file-utils";
 import { findProjectDirSync, getProjectChunksDirPath, JOB_ID_REGEX } from "./project-store";
 import type { CloneMode, LoudnessTarget, StyleIntensity, VoiceEmotion, VoiceVocalization } from "../types";

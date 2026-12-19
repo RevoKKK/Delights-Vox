@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HistoryPanel } from "@/components/history/HistoryPanel";
 import { StudioPageShell } from "@/components/layout/StudioPageShell";
-import { useVoiceWorkspace } from "@/components/layout/VoiceWorkspaceProvider";
+import { useVoiceWorkspace } from "@/contexts/VoiceWorkspaceProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { ListeningReview } from "@/lib/types";
 

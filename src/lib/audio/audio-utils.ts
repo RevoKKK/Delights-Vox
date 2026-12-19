@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { once } from "node:events";
 import decodeMp3 from "@audio/decode-mp3";
-import type { LoudnessTarget, OutputFormat } from "./types";
+import type { LoudnessTarget, OutputFormat } from "../types";
 
 const PCM_AUDIO_FORMAT = 1;
 const MASTER_SAMPLE_RATE = 48_000;

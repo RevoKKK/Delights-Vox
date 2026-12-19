@@ -5,7 +5,7 @@ import {
   GEMINI_REWRITE_MODELS,
   isValidGeminiModelId,
   type GeminiModelOption
-} from "@/lib/script-rewrite";
+} from "@/lib/script/script-rewrite";
 import { getGeminiApiKey } from "@/lib/storage/env-store";
 
 export const runtime = "nodejs";

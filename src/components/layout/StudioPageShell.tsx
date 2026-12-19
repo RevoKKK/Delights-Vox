@@ -3,7 +3,7 @@
 import { AlertCircle, CheckCircle2, Cloud, Cpu, Loader2, Play, Power, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppHeader } from "@/components/layout/AppHeader";
-import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
+import { useEngineStatus } from "@/contexts/EngineStatusProvider";
 
 interface StudioPageShellProps {
   activeTab?: "script" | "voiceover" | "history";

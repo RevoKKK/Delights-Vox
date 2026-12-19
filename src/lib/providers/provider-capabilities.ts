@@ -1,6 +1,6 @@
-import { stripInlineEmotionTags } from "./emotion-tags";
-import { detectScriptLanguage } from "./language-utils";
-import type { GenerateVoiceRequest, ProviderCapability, ProviderPreflightResult, VoiceProvider } from "./types";
+import { stripInlineEmotionTags } from "../script/emotion-tags";
+import { detectScriptLanguage } from "../script/language-utils";
+import type { GenerateVoiceRequest, ProviderCapability, ProviderPreflightResult, VoiceProvider } from "../types";
 
 export const providerCapabilities: Record<VoiceProvider, ProviderCapability> = {
   voxcpm2: {

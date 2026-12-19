@@ -1,6 +1,6 @@
 import { INLINE_TAG_REGEX } from "./emotion-tags";
 import { convertSpokenNumbers } from "./spoken-numbers";
-import type { BurmeseLexiconEntry, BurmeseNormalizationChange, BurmeseNormalizationResult } from "./types";
+import type { BurmeseLexiconEntry, BurmeseNormalizationChange, BurmeseNormalizationResult } from "../types";
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

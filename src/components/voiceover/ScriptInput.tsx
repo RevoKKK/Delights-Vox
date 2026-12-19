@@ -23,14 +23,14 @@ import {
   PAUSE_PRESETS,
   stripInlineEmotionTags,
   VOCALIZATION_PRESETS
-} from "@/lib/emotion-tags";
-import { countSpokenWords } from "@/lib/language-utils";
-import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
+} from "@/lib/script/emotion-tags";
+import { countSpokenWords } from "@/lib/script/language-utils";
+import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
 import {
   DEFAULT_AUTO_TAG_MODEL,
   GEMINI_REWRITE_MODELS,
   type GeminiModelOption
-} from "@/lib/script-rewrite";
+} from "@/lib/script/script-rewrite";
 
 interface ScriptInputProps {
   title: string;
@@ -235,7 +235,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
 
     setAutoTagging(true);
     try {
-      const response = await fetch("/api/script/auto-tag", {
+      const response = await fetch("/api/scripts/auto-tag", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
