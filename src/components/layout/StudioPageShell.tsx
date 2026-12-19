@@ -6,7 +6,7 @@ import { AppHeader } from "@/components/layout/AppHeader";
 import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
 
 interface StudioPageShellProps {
-  activeTab?: "script" | "voiceover" | "history" | "storage";
+  activeTab?: "script" | "voiceover" | "history";
   badge?: string;
   title: string;
   description: string;
@@ -139,12 +139,15 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function StudioPageShell({ title, description, children }: StudioPageShellProps) {
+export function StudioPageShell({ title, description, aside, children }: StudioPageShellProps) {
   return (
     <>
-      <header className="mb-6 border-b border-studio-border/60 pb-5">
-        <h1 className="text-2xl font-bold tracking-tight text-studio-text sm:text-[1.7rem]">{title}</h1>
-        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-studio-muted sm:text-sm">{description}</p>
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-studio-border/60 pb-5">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold tracking-tight text-studio-text sm:text-[1.7rem]">{title}</h1>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-studio-muted sm:text-sm">{description}</p>
+        </div>
+        {aside && <div className="shrink-0">{aside}</div>}
       </header>
       <div className="pb-10">{children}</div>
     </>

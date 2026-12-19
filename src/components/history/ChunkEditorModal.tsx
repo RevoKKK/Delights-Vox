@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Gauge, History, Pause, Play, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Gauge, History, Pause, Play, RefreshCw, Sparkles, Timer, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EMOTION_PRESETS,
@@ -58,6 +58,23 @@ const deliveryOptions = EMOTION_PRESETS.filter((item) => item.category === "deli
 const MAX_CUES_PER_CHUNK = 3;
 const MIN_CHUNK_SPEED = 0.8;
 const MAX_CHUNK_SPEED = 1.25;
+const INLINE_PAUSE_PRESETS = [
+  { label: "+0.3s", tag: "[pause 0.3s]" },
+  { label: "+0.5s", tag: "[pause 0.5s]" },
+  { label: "+0.8s", tag: "[pause 0.8s]" },
+  { label: "+1.2s", tag: "[pause 1.2s]" },
+  { label: "+1.8s", tag: "[pause 1.8s]" }
+];
+const INLINE_PAUSE_COUNT_REGEX = /\[pause(?:\s+\d+(?:\.\d+)?\s*(?:ms|s)?)?\]/gi;
+const CHUNK_PAUSE_OPTIONS = [
+  { value: "", label: "Auto" },
+  { value: "300", label: "0.3s" },
+  { value: "500", label: "0.5s" },
+  { value: "800", label: "0.8s" },
+  { value: "1200", label: "1.2s" },
+  { value: "1800", label: "1.8s" },
+  { value: "2500", label: "2.5s" }
+];
 
 function normalizeSpeedValue(speed: number | undefined) {
   if (typeof speed !== "number" || !Number.isFinite(speed)) return 1;
@@ -92,6 +109,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
   const [chunksStatus, setChunksStatus] = useState("");
   const [regeneratingIndex, setRegeneratingIndex] = useState<number | null>(null);
   const [applyingSpeedIndex, setApplyingSpeedIndex] = useState<number | null>(null);
+  const [applyingPauseIndex, setApplyingPauseIndex] = useState<number | null>(null);
+  const [openPausePickerIndex, setOpenPausePickerIndex] = useState<number | null>(null);
+  const textareaRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
   const [switchingKey, setSwitchingKey] = useState<string | null>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [chunkAudioVersions, setChunkAudioVersions] = useState<Record<number, number>>({});
@@ -299,6 +319,76 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
     }
   }
 
+  function insertInlinePause(chunkIndex: number, fallbackText: string, tag: string) {
+    const current = chunkTexts[chunkIndex] ?? fallbackText;
+    const textarea = textareaRefs.current[chunkIndex];
+    if (!textarea) {
+      const sep = current.length > 0 && !/\s$/.test(current) ? " " : "";
+      setChunkTexts((prev) => ({ ...prev, [chunkIndex]: `${current}${sep}${tag} ` }));
+      return;
+    }
+
+    const start = textarea.selectionStart ?? current.length;
+    const end = textarea.selectionEnd ?? start;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const leadSpace = before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const trailSpace = after.length > 0 && !/^\s/.test(after) ? " " : " ";
+    const nextValue = `${before}${leadSpace}${tag}${trailSpace}${after}`;
+    const nextCursor = before.length + leadSpace.length + tag.length + trailSpace.length;
+
+    setChunkTexts((prev) => ({ ...prev, [chunkIndex]: nextValue }));
+    window.requestAnimationFrame(() => {
+      const el = textareaRefs.current[chunkIndex];
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  }
+
+  async function applyChunkPause(index: number, nextPauseMs: number | null) {
+    if (regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null || applyingPauseIndex !== null) return;
+    stopChunkPlayback();
+    setApplyingPauseIndex(index);
+    setChunksError("");
+    setChunksStatus(
+      nextPauseMs
+        ? `Setting pause after segment #${index + 1} to ${(nextPauseMs / 1000).toFixed(1)}s and re-merging master WAV...`
+        : `Resetting pause after segment #${index + 1} to Auto and re-merging master WAV...`
+    );
+
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(job.id)}/chunks/${index}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pauseAfterMs: nextPauseMs })
+      });
+      const data = (await response.json()) as {
+        ok?: boolean;
+        chunks?: ChunkItem[];
+        error?: string;
+      };
+      if (!response.ok || !data.ok || !data.chunks) {
+        throw new Error(data.error || "Could not update segment pause.");
+      }
+
+      const now = Date.now();
+      setChunks(data.chunks);
+      onMasterAudioUpdated(job.id, now);
+      setChunksStatus(
+        nextPauseMs
+          ? `Pause after segment #${index + 1} set to ${(nextPauseMs / 1000).toFixed(1)}s. Master audio re-merged.`
+          : `Pause after segment #${index + 1} reset to Auto. Master audio re-merged.`
+      );
+    } catch (caught) {
+      setChunksError(caught instanceof Error ? caught.message : "Could not update segment pause.");
+      setChunksStatus("");
+    } finally {
+      setApplyingPauseIndex(null);
+    }
+  }
+
   async function switchTake(index: number, takeId: number) {
     if (regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null) return;
     const key = `${index}:take:${takeId}`;
@@ -347,7 +437,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
   const baselinePool = neutralChunks.length > 0 ? neutralChunks : chunks;
   const medianCps = medianValue(baselinePool.map((c) => c.charsPerSecond).filter((v) => v > 0));
   const medianF0 = medianValue(baselinePool.map((c) => c.medianF0Hz).filter((v) => v > 0));
-  const modalBusy = regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null;
+  const modalBusy = regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null || applyingPauseIndex !== null;
   const isChunkFlagged = (chunk: ChunkItem) => {
     if (chunk.qaWarning) return true;
     const expressive = isExpressiveChunk(chunk);
@@ -611,9 +701,39 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                     </select>
                   </label>
 
+                  {chunk.index < chunks.length - 1 && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-studio-muted">
+                      <span>Pause after</span>
+                      <select
+                        value={chunk.pauseAfterMs ? String(chunk.pauseAfterMs) : ""}
+                        disabled={modalBusy}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          void applyChunkPause(chunk.index, raw ? Number(raw) : null);
+                        }}
+                        className="studio-control-bg rounded-xl border px-2.5 py-1 text-xs font-semibold text-studio-text outline-none focus:border-studio-accent"
+                      >
+                        {CHUNK_PAUSE_OPTIONS.map((opt) => (
+                          <option key={opt.value || "auto"} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        {chunk.pauseAfterMs &&
+                          !CHUNK_PAUSE_OPTIONS.some((opt) => opt.value === String(chunk.pauseAfterMs)) && (
+                            <option value={String(chunk.pauseAfterMs)}>
+                              {(chunk.pauseAfterMs / 1000).toFixed(1)}s
+                            </option>
+                          )}
+                      </select>
+                    </label>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setOpenCuePickerIndex(cuePickerOpen ? null : chunk.index)}
+                    onClick={() => {
+                      setOpenPausePickerIndex(null);
+                      setOpenCuePickerIndex(cuePickerOpen ? null : chunk.index);
+                    }}
                     className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition ${
                       selectedCues.length > 0
                         ? "border-studio-accent/40 bg-studio-accent/12 text-studio-accent"
@@ -623,6 +743,30 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                     <Sparkles size={12} />
                     {selectedCues.length > 0 ? `Cues (${selectedCues.length}/${MAX_CUES_PER_CHUNK})` : "Add Cues"}
                   </button>
+
+                  {(() => {
+                    const inlinePauseMatches = (chunkTexts[chunk.index] ?? chunk.text).match(INLINE_PAUSE_COUNT_REGEX);
+                    const inlinePauseCount = inlinePauseMatches ? inlinePauseMatches.length : 0;
+                    const pausePickerOpen = openPausePickerIndex === chunk.index;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenCuePickerIndex(null);
+                          setOpenPausePickerIndex(pausePickerOpen ? null : chunk.index);
+                        }}
+                        title="Insert an inline [pause ...] tag anywhere inside this segment text"
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition ${
+                          pausePickerOpen || inlinePauseCount > 0
+                            ? "border-studio-accent/40 bg-studio-accent/12 text-studio-accent"
+                            : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
+                        }`}
+                      >
+                        <Timer size={12} />
+                        {inlinePauseCount > 0 ? `Pause (${inlinePauseCount})` : "+ Pause"}
+                      </button>
+                    );
+                  })()}
 
                   {selectedCues.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1">
@@ -649,7 +793,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                 {cuePickerOpen && (
                   <div className="studio-control-bg mb-2.5 rounded-xl border p-2.5">
                     <div className="mb-1.5 flex items-center justify-between text-[11px] text-studio-muted">
-                      <span>Select up to {MAX_CUES_PER_CHUNK} vocalization cues for next regenerate</span>
+                      <span>Place cursor in the text below and click a native VoxCPM2 cue, then click Regenerate</span>
                       {selectedCues.length > 0 && (
                         <button
                           type="button"
@@ -661,31 +805,48 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
                       )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {VOCALIZATION_PRESETS.map((preset) => {
-                        const active = selectedCues.includes(preset.id);
-                        const disabled = !active && selectedCues.length >= MAX_CUES_PER_CHUNK;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => toggleChunkVocalization(chunk.index, preset.id)}
-                            title={preset.hint}
-                            className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                              active
-                                ? "border-studio-accent bg-studio-accent text-studio-accentContrast"
-                                : "studio-soft-chip-bg text-studio-text hover:border-studio-accent/60 disabled:opacity-40"
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
+                      {VOCALIZATION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => insertInlinePause(chunk.index, chunk.text, preset.tag)}
+                          title={`${preset.hint} — inserts ${preset.tag} at cursor`}
+                          className="studio-soft-chip-bg rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-studio-text transition hover:border-studio-accent/60 hover:bg-studio-accent/15 hover:text-studio-accent"
+                        >
+                          {preset.label} <span className="font-mono text-[10px] opacity-70">{preset.tag}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {openPausePickerIndex === chunk.index && (
+                  <div className="studio-control-bg mb-2.5 rounded-xl border p-2.5">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-studio-muted">
+                      <span>Place cursor in the text below, pick a pause, then click Regenerate</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {INLINE_PAUSE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.tag}
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => insertInlinePause(chunk.index, chunk.text, preset.tag)}
+                          title={`Insert ${preset.tag} at cursor`}
+                          className="studio-soft-chip-bg rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-studio-text transition hover:border-studio-accent/60 hover:bg-studio-accent/15 hover:text-studio-accent"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
 
                 <textarea
+                  ref={(el) => {
+                    textareaRefs.current[chunk.index] = el;
+                  }}
                   value={chunkTexts[chunk.index] ?? chunk.text}
                   onChange={(event) =>
                     setChunkTexts((prev) => ({ ...prev, [chunk.index]: event.target.value }))

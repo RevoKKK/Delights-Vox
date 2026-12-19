@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { EngineStatusProvider } from "@/components/layout/EngineStatusProvider";
 import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { StudioAppFrame } from "@/components/layout/StudioPageShell";
+import { VoiceWorkspaceProvider } from "@/components/layout/VoiceWorkspaceProvider";
 import "./delights-theme.css";
 import "./globals.css";
 
@@ -36,8 +37,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       </head>
       <body className="antialiased">
         <EngineStatusProvider>
-          <StudioAppFrame>{children}</StudioAppFrame>
-          <NativeAppBridge />
+          <VoiceWorkspaceProvider>
+            <StudioAppFrame>{children}</StudioAppFrame>
+            <NativeAppBridge />
+          </VoiceWorkspaceProvider>
         </EngineStatusProvider>
       </body>
     </html>

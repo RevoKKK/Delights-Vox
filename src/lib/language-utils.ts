@@ -82,3 +82,14 @@ export function detectScriptLanguage(script: string): LanguageDetectionResult {
     reason: top.reason
   };
 }
+
+// Counts Burmese syllables (excluding final asat/virama codas) + Myanmar/ASCII numbers + Latin words.
+const MYANMAR_SYLLABLE_OR_WORD_REGEX =
+  /[\u1000-\u1021](?!(?:\u1037?\u103A(?![\u103B-\u103E])|\u1039))|[\u1023-\u102A\u103F\u104C-\u104F]|[\u1040-\u1049]+(?:[.,][\u1040-\u1049]+)*|\d+(?:[.,]\d+)*|[A-Za-z]+(?:['’\-][A-Za-z0-9]+)*/g;
+
+export function countSpokenWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  const matches = trimmed.match(MYANMAR_SYLLABLE_OR_WORD_REGEX);
+  return matches ? matches.length : 0;
+}

@@ -132,6 +132,7 @@ export function VoiceSettings({
   const [profileName, setProfileName] = useState("");
   const [profileConsent, setProfileConsent] = useState(false);
   const [lexiconOpen, setLexiconOpen] = useState(false);
+  const refFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Reference Audio Quick-Play
   const refAudioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -377,17 +378,48 @@ export function VoiceSettings({
                   </select>
                 </label>
 
-                <label className="grid gap-2 text-sm font-medium text-studio-muted">
+                <div className="grid gap-2 text-sm font-medium text-studio-muted">
                   <span className="inline-flex items-center gap-2">
                     <UploadCloud size={15} /> Reference audio
                   </span>
                   <input
+                    ref={refFileInputRef}
                     type="file"
                     accept="audio/*"
-                    onChange={(event) => onReferenceAudioChange(event.target.files?.[0] || null)}
-                    className="studio-control-bg block w-full rounded-xl border px-3 py-2.5 text-xs text-studio-text file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-studio-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-studio-accentContrast hover:file:bg-studio-accentHover"
+                    onChange={(event) => {
+                      onReferenceAudioChange(event.target.files?.[0] || null);
+                      event.currentTarget.value = "";
+                    }}
+                    className="sr-only"
                   />
-                </label>
+                  <div className="studio-control-bg flex items-center justify-between gap-2 rounded-xl border px-3 py-2">
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-studio-text"
+                      title={referenceAudio?.filename || undefined}
+                    >
+                      {referenceAudio?.filename ||
+                        (selectedProfileId ? "Using saved profile audio" : "No file chosen")}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {referenceAudio && (
+                        <button
+                          type="button"
+                          onClick={() => onReferenceAudioChange(null)}
+                          className="rounded-lg border border-studio-border px-2 py-1 text-[11px] font-medium text-studio-muted transition hover:text-studio-text"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => refFileInputRef.current?.click()}
+                        className="rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover"
+                      >
+                        {referenceAudio ? "Change" : "Choose File"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
 
                 <div className="flex items-start justify-between gap-2">
                   <p
@@ -407,32 +439,24 @@ export function VoiceSettings({
                           : "Upload a clean voice reference for Delights Vox.")}
                   </p>
 
-                  {(referenceAudio || selectedProfileId) && (
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void toggleReferencePreview()}
-                        title={refPlaying ? "Stop reference preview" : "Play original reference voice"}
-                        className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
-                      >
-                        {refPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
-                        {refPlaying ? "Stop" : "Raw"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={cleanedPreviewLoading}
-                        onClick={() => void toggleCleanedPreview()}
-                        title="Play studio-cleaned reference (80Hz HPF + RMS trimmed + -18 dBFS)"
-                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-2.5 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:opacity-50"
-                      >
-                        {cleanedPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
-                        {cleanedPreviewLoading ? "..." : cleanedPlaying ? "Stop" : "Cleaned"}
-                      </button>
-                    </div>
-                  )}
                 </div>
 
-                {refPlayError && <p className="text-xs text-amber-600 dark:text-amber-300">{refPlayError}</p>}
+                {(referenceAudio || selectedProfileId) && (
+                  <label className="studio-nested-card-bg flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs font-medium text-studio-muted">
+                    <span className="grid gap-0.5">
+                      <span className="font-semibold text-studio-text">Denoise Reference Audio</span>
+                      <span className="text-[11px] font-normal text-studio-muted">
+                        Clean background noise and normalize reference before cloning.
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={denoiseReference}
+                      onChange={(event) => onDenoiseReferenceChange(event.target.checked)}
+                      className="h-4 w-4 shrink-0 accent-studio-accent"
+                    />
+                  </label>
+                )}
 
                 {(referenceAudio || selectedProfileId) && (
                   <div className="grid gap-2">
@@ -565,15 +589,6 @@ export function VoiceSettings({
               </label>
 
               <div className="grid gap-3 text-sm text-studio-muted">
-                <label className="flex items-center justify-between gap-3 px-1 py-1">
-                  <span>Reference denoise</span>
-                  <input
-                    type="checkbox"
-                    checked={denoiseReference}
-                    onChange={(event) => onDenoiseReferenceChange(event.target.checked)}
-                    className="h-4 w-4 accent-studio-accent"
-                  />
-                </label>
                 <label className="flex items-center justify-between gap-3 px-1 py-1">
                   <span>Text normalization</span>
                   <input

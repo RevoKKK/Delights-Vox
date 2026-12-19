@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile, ensureDataDirs, memoryFile } from "../file-utils";
+import { atomicWriteFile, draftsDir, ensureDataDirs } from "../file-utils";
 
-const voiceOverDraftFile = path.join(path.dirname(memoryFile), "voice-over-draft.json");
+const voiceOverDraftFile = path.join(draftsDir, "voice-over-draft.json");
 
 export interface VoiceOverDraft {
   title: string;

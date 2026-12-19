@@ -7,7 +7,7 @@ import {
   timeStretchPcm24WavBuffer
 } from "@/lib/audio-utils";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
-import { switchJobChunkTake, updateJobChunkSpeed } from "@/lib/providers/voxcpm2-provider";
+import { switchJobChunkTake, updateJobChunkPause, updateJobChunkSpeed } from "@/lib/providers/voxcpm2-provider";
 import { readJobChunkManifest, resolveJobChunkWavPath } from "@/lib/storage/job-chunk-store";
 
 export const runtime = "nodejs";
@@ -86,11 +86,45 @@ export async function PATCH(
     return NextResponse.json({ ok: false, error: "Invalid chunk index." }, { status: 400 });
   }
 
-  let body: { takeId?: unknown; speed?: unknown };
+  let body: { takeId?: unknown; speed?: unknown; pauseAfterMs?: unknown };
   try {
-    body = (await request.json()) as { takeId?: unknown; speed?: unknown };
+    body = (await request.json()) as { takeId?: unknown; speed?: unknown; pauseAfterMs?: unknown };
   } catch {
     return NextResponse.json({ ok: false, error: "Invalid JSON request body." }, { status: 400 });
+  }
+
+  if (body.pauseAfterMs !== undefined) {
+    let pauseMs: number | null = null;
+    if (body.pauseAfterMs !== null && body.pauseAfterMs !== "") {
+      const parsed = Number(body.pauseAfterMs);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 5000) {
+        return NextResponse.json(
+          { ok: false, error: "Pause must be between 0.1s and 5.0s (or Auto)." },
+          { status: 400 }
+        );
+      }
+      pauseMs = parsed > 0 ? Math.round(parsed) : null;
+    }
+
+    try {
+      const result = await updateJobChunkPause(jobId, index, pauseMs);
+      return NextResponse.json({
+        ok: true,
+        jobId,
+        audioFile: result.manifest.audioFile,
+        updatedAt: result.manifest.updatedAt,
+        chunk: result.updatedChunk,
+        chunks: result.manifest.chunks
+      });
+    } catch (error) {
+      const message =
+        error instanceof RemoteProviderError
+          ? error.publicMessage
+          : error instanceof Error
+            ? error.message
+            : "Could not update segment pause.";
+      return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    }
   }
 
   if (body.speed !== undefined) {

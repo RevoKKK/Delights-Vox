@@ -3,7 +3,7 @@
 import {
   ChevronLeft,
   ChevronRight,
-  Clock3,
+  FolderKanban,
   FilePenLine,
   FolderOpen,
   Mic,
@@ -15,10 +15,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import packageJson from "../../../package.json";
 import { useEngineStatus } from "@/components/layout/EngineStatusProvider";
+import { StorageDataModal } from "@/components/layout/StorageDataModal";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 
-type ActiveTab = "script" | "voiceover" | "history" | "storage";
+type ActiveTab = "script" | "voiceover" | "history";
 
 const APP_VERSION = `v${packageJson.version}`;
 const THEME_STORAGE_KEY = "delights-vox-theme";
@@ -27,14 +28,12 @@ const SIDEBAR_STORAGE_KEY = "delights-vox-sidebar-collapsed";
 const navItems = [
   { key: "voiceover" as const, href: "/", label: "Voice Over", shortcut: "1", icon: Mic },
   { key: "script" as const, href: "/script", label: "Script", shortcut: "2", icon: FilePenLine },
-  { key: "history" as const, href: "/history", label: "History", shortcut: "3", icon: Clock3 },
-  { key: "storage" as const, href: "/storage", label: "Folders", shortcut: "4", icon: FolderOpen }
+  { key: "history" as const, href: "/history", label: "Projects", shortcut: "3", icon: FolderKanban }
 ];
 
 function resolveActiveTab(pathname: string): ActiveTab {
   if (pathname.startsWith("/script")) return "script";
   if (pathname.startsWith("/history")) return "history";
-  if (pathname.startsWith("/storage")) return "storage";
   return "voiceover";
 }
 
@@ -56,6 +55,7 @@ export function AppHeader() {
 
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [collapsed, setCollapsed] = useState(false);
+  const [storageOpen, setStorageOpen] = useState(false);
 
   useEffect(() => {
     const isLight = document.documentElement.classList.contains("dark") === false;
@@ -199,6 +199,16 @@ export function AppHeader() {
 
           <button
             type="button"
+            onClick={() => setStorageOpen(true)}
+            aria-label="Storage and local folders"
+            title="Storage & Local Data"
+            className="studio-soft-chip-bg grid h-9 w-9 place-items-center rounded-xl border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
+          >
+            <FolderOpen size={16} />
+          </button>
+
+          <button
+            type="button"
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             className="studio-soft-chip-bg grid h-9 w-9 place-items-center rounded-xl border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text"
@@ -217,10 +227,15 @@ export function AppHeader() {
         {/* Subtle Edge Collapse / Expand Toggle */}
         <button
           type="button"
-          onClick={toggleCollapsed}
+          tabIndex={-1}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            toggleCollapsed();
+            event.currentTarget.blur();
+          }}
           title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted opacity-0 shadow-md transition duration-150 hover:border-studio-accent hover:text-studio-accent focus-visible:opacity-100 group-hover/sidebar:opacity-100"
+          className="studio-card-bg absolute -right-3 top-7 z-40 grid h-6 w-6 place-items-center rounded-full border text-studio-muted opacity-0 shadow-md transition duration-150 hover:border-studio-accent hover:text-studio-accent focus:outline-none focus-visible:outline-none group-hover/sidebar:opacity-100"
         >
           {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
         </button>
@@ -229,8 +244,13 @@ export function AppHeader() {
         <div className="studio-sidebar-divider flex h-[74px] items-center border-b px-4">
           <button
             type="button"
-            onClick={() => router.push("/")}
-            className={`flex min-w-0 items-center text-left transition-opacity hover:opacity-90 ${
+            tabIndex={-1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              router.push("/");
+              event.currentTarget.blur();
+            }}
+            className={`flex min-w-0 items-center text-left transition-opacity hover:opacity-90 focus:outline-none focus-visible:outline-none ${
               collapsed ? "mx-auto justify-center" : "gap-3"
             }`}
           >
@@ -264,7 +284,7 @@ export function AppHeader() {
                   key={item.key}
                   type="button"
                   onClick={() => router.push(item.href)}
-                  title={collapsed ? `${item.label} (Ctrl+${item.shortcut})` : `${item.label} (Ctrl+${item.shortcut})`}
+                  title={`${item.label} (Ctrl+${item.shortcut})`}
                   className={`group relative flex h-10 items-center rounded-xl text-[13.5px] font-medium transition ${
                     collapsed ? "justify-center px-0" : "gap-3 px-3"
                   } ${
@@ -339,7 +359,7 @@ export function AppHeader() {
             )}
           </div>
 
-          {/* Unified Version + Theme Strip */}
+          {/* Unified Version + Storage + Theme Strip */}
           <div
             className={`flex items-center ${
               collapsed ? "flex-col gap-1.5" : "justify-between px-1"
@@ -350,15 +370,26 @@ export function AppHeader() {
                 {APP_VERSION}
               </span>
             )}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
-            >
-              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
+            <div className={`flex items-center gap-1.5 ${collapsed ? "flex-col" : ""}`}>
+              <button
+                type="button"
+                onClick={() => setStorageOpen(true)}
+                aria-label="Storage and local folders"
+                title="Storage & Local Data"
+                className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
+              >
+                <FolderOpen size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+                className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
+              >
+                {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+            </div>
             {collapsed && (
               <span className="text-[10px] font-medium tabular-nums text-studio-muted/70">
                 {APP_VERSION}
@@ -367,6 +398,8 @@ export function AppHeader() {
           </div>
         </div>
       </aside>
+
+      <StorageDataModal open={storageOpen} onClose={() => setStorageOpen(false)} />
     </>
   );
 }

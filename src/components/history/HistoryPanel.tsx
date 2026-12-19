@@ -1,6 +1,6 @@
 "use client";
 
-import {
+import { CornerUpLeft, FolderOpen,
   CheckCircle2,
   Check,
   Clock3,
@@ -22,6 +22,7 @@ import type { ListeningReview } from "@/lib/types";
 interface HistoryJob {
   id: string;
   title: string;
+  projectFolder?: string;
   provider: string;
   emotion: string;
   format: string;
@@ -39,6 +40,8 @@ interface HistoryJob {
 interface HistoryPanelProps {
   jobs: HistoryJob[];
   deletingJobId?: string;
+  loadingJobId?: string;
+  onLoadProject?: (job: HistoryJob) => void;
   onDelete: (job: HistoryJob) => void;
   onReviewSaved?: () => void;
 }
@@ -58,8 +61,13 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const baseAudioUrl = `/api/audio/${filename}`;
-  const audioUrl = version ? `${baseAudioUrl}?v=${version}` : baseAudioUrl;
+  const encodedFile = encodeURIComponent(filename);
+  const baseAudioUrl = jobId
+    ? `/api/audio/${encodedFile}?jobId=${encodeURIComponent(jobId)}`
+    : `/api/audio/${encodedFile}`;
+  const audioUrl = version
+    ? `${baseAudioUrl}${baseAudioUrl.includes("?") ? "&" : "?"}v=${version}`
+    : baseAudioUrl;
   const rawProgress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const progress = Math.min(100, Math.max(0, rawProgress));
 
@@ -240,7 +248,7 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
   );
 }
 
-export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: HistoryPanelProps) {
+export function HistoryPanel({ jobs, deletingJobId, loadingJobId, onLoadProject, onDelete, onReviewSaved }: HistoryPanelProps) {
   const [reviewJob, setReviewJob] = useState<HistoryJob | undefined>();
   const [review, setReview] = useState({
     speakerSimilarity: 4,
@@ -278,6 +286,7 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
       return (
         job.title.toLocaleLowerCase().includes(q) ||
         (job.audioFile || "").toLocaleLowerCase().includes(q) ||
+        (job.projectFolder || "").toLocaleLowerCase().includes(q) ||
         job.emotion.toLocaleLowerCase().includes(q) ||
         job.provider.toLocaleLowerCase().includes(q)
       );
@@ -330,6 +339,14 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
     if (target === "podcast") return "-16 LUFS";
     if (target === "raw") return "Peak -1 dB";
     return null;
+  }
+
+  async function openProjectFolder(jobId: string) {
+    await fetch("/api/storage/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId })
+    }).catch(() => undefined);
   }
 
   function openReview(job: HistoryJob) {
@@ -444,12 +461,13 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
         {filteredJobs.map((job) => (
           <article
             key={job.id}
-            className="studio-nested-card-bg grid gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(240px,0.38fr)_minmax(0,0.62fr)] lg:items-center"
+            className="studio-nested-card-bg grid gap-3.5 rounded-2xl border p-4"
           >
-            <div className="grid gap-3">
-              <div className="min-w-0">
+            {/* Option A: Left Metadata + Status Pills | Right Compact Action Toolbar */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1 space-y-2">
                 {editingJobId === job.id ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex max-w-md items-center gap-1.5">
                     <input
                       autoFocus
                       maxLength={100}
@@ -487,11 +505,11 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
                   </div>
                 ) : (
                   <div className="flex items-center gap-1.5">
-                    <h3 className="truncate font-semibold text-studio-text">{job.title}</h3>
+                    <h3 className="truncate text-[15px] font-semibold text-studio-text">{job.title}</h3>
                     <button
                       type="button"
                       onClick={() => startRename(job)}
-                      title="Rename job"
+                      title="Rename project"
                       aria-label={`Rename ${job.title}`}
                       className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-studio-muted transition hover:bg-studio-accent/12 hover:text-studio-accent"
                     >
@@ -499,68 +517,116 @@ export function HistoryPanel({ jobs, deletingJobId, onDelete, onReviewSaved }: H
                     </button>
                   </div>
                 )}
-                <p className="mt-0.5 text-xs tabular-nums text-studio-muted">{job.createdAt}</p>
-              </div>
-              <div className="flex flex-wrap gap-1.5 text-xs text-studio-muted">
-                <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">{job.provider}</span>
-                <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">{job.emotion}</span>
-                <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5">
-                  {job.format === "wav" ? "WAV · 48kHz 24-bit" : job.format}
-                </span>
-                {loudnessBadge(job.loudnessTarget) && (
-                  <span className="rounded-full border border-studio-accent/35 bg-studio-accent/12 px-2.5 py-0.5 font-semibold text-studio-accent">
-                    {loudnessBadge(job.loudnessTarget)}
+
+                <p className="text-xs tabular-nums text-studio-muted">
+                  {job.createdAt} · {job.provider} · {job.emotion} ·{" "}
+                  {job.format === "wav" ? "WAV 48kHz 24-bit" : job.format}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 font-medium ${
+                      job.status === "completed"
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                        : job.status === "failed"
+                          ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300"
+                          : "border-studio-accent/35 bg-studio-accent/12 text-studio-accent"
+                    }`}
+                  >
+                    {job.status}
+                    {job.status === "generating" && job.totalChunks
+                      ? ` ${job.completedChunks || 0}/${job.totalChunks}`
+                      : ""}
                   </span>
+                  {loudnessBadge(job.loudnessTarget) && (
+                    <span className="studio-soft-chip-bg rounded-full border px-2.5 py-0.5 font-medium text-studio-muted">
+                      {loudnessBadge(job.loudnessTarget)}
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 font-medium ${
+                      job.review?.approval === "approved"
+                        ? "border-studio-accent/35 bg-studio-accent/12 text-studio-accent"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    {job.review
+                      ? `${job.review.overallScore}/100 ${job.review.approval === "approved" ? "approved" : "review needed"}`
+                      : "review needed"}
+                  </span>
+                </div>
+
+                {job.status === "generating" && job.progressMessage && (
+                  <p className="text-xs text-studio-muted">{job.progressMessage}</p>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full border border-studio-border px-2.5 py-1 text-xs font-medium text-studio-muted">
-                  {job.status}
-                  {job.status === "generating" && job.totalChunks ? ` ${job.completedChunks || 0}/${job.totalChunks}` : ""}
-                </span>
-                <span
-                  className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
-                    job.review?.approval === "approved"
-                      ? "border-studio-accent/35 bg-studio-accent/12 text-studio-accent"
-                      : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                  }`}
-                >
-                  {job.review
-                    ? `${job.review.overallScore}/100 ${job.review.approval === "approved" ? "approved" : "review needed"}`
-                    : "review needed"}
-                </span>
+
+              {/* Compact Action Toolbar */}
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:pt-0.5">
+                {onLoadProject && (
+                  <button
+                    type="button"
+                    disabled={loadingJobId === job.id}
+                    onClick={() => onLoadProject(job)}
+                    title="Load script, profile, and settings into Voice Over"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-studio-accent px-3 text-xs font-semibold text-studio-accentContrast shadow-sm transition hover:bg-studio-accentHover disabled:opacity-50"
+                  >
+                    <CornerUpLeft size={13} />
+                    {loadingJobId === job.id ? "Loading..." : "Load"}
+                  </button>
+                )}
+
                 {job.audioFile && job.status === "completed" && (
                   <button
                     type="button"
                     onClick={() => setChunkJob(job)}
-                    className="inline-flex items-center gap-1 rounded-full border border-studio-accent/40 bg-studio-accent/12 px-2.5 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+                    title="Edit individual audio chunks"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-studio-accent/45 bg-studio-accent/10 px-3 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
                   >
-                    <Layers size={13} /> Chunks
+                    <Layers size={13} />
+                    Chunks
                   </button>
                 )}
+
+                <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px bg-studio-border sm:inline-block" />
+
+                <button
+                  type="button"
+                  onClick={() => void openProjectFolder(job.id)}
+                  title={job.projectFolder ? `Open folder: ${job.projectFolder}` : "Open project folder"}
+                  aria-label={`Open folder for ${job.title}`}
+                  className="studio-soft-chip-bg grid h-8 w-8 place-items-center rounded-lg border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-accent"
+                >
+                  <FolderOpen size={14} />
+                </button>
+
                 {job.audioFile && (
                   <button
                     type="button"
                     onClick={() => openReview(job)}
-                    className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60"
+                    title={job.review ? `Listening QA (${job.review.overallScore}/100)` : "Add Listening QA review"}
+                    aria-label={`Review ${job.title}`}
+                    className={`grid h-8 w-8 place-items-center rounded-lg border transition ${
+                      job.review?.approval === "approved"
+                        ? "border-studio-accent/40 bg-studio-accent/12 text-studio-accent hover:bg-studio-accent hover:text-studio-accentContrast"
+                        : "studio-soft-chip-bg text-studio-muted hover:border-studio-accent/60 hover:text-studio-accent"
+                    }`}
                   >
-                    <Star size={13} /> Review
+                    <Star size={14} />
                   </button>
                 )}
+
                 <button
                   type="button"
                   onClick={() => onDelete(job)}
                   disabled={deletingJobId === job.id}
-                  className="inline-flex items-center gap-1 rounded-full border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-400/35 dark:text-red-300"
+                  title="Delete project"
                   aria-label={`Delete ${job.title}`}
+                  className="grid h-8 w-8 place-items-center rounded-lg border border-red-500/35 bg-red-500/10 text-red-600 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-400/35 dark:text-red-300"
                 >
-                  <Trash2 size={13} />
-                  {deletingJobId === job.id ? "Deleting" : "Delete"}
+                  <Trash2 size={14} />
                 </button>
               </div>
-              {job.status === "generating" && job.progressMessage && (
-                <p className="text-xs text-studio-muted">{job.progressMessage}</p>
-              )}
             </div>
             {job.audioFile && (
               <div className="flex flex-col gap-2">

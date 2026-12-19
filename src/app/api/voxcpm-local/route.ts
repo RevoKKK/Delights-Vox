@@ -12,21 +12,22 @@ export const dynamic = "force-dynamic";
 const LOCAL_PORT = Number(process.env.VOXCPM_PORT || "7860");
 const LOCAL_HOST = "127.0.0.1";
 const LOCAL_URL = `http://${LOCAL_HOST}:${LOCAL_PORT}`;
-const pidFile = path.join(dataDir, "voxcpm-local.pid");
-const projectRoot = path.resolve(/*turbopackIgnore: true*/ process.cwd());
-const serverDir = path.join(/*turbopackIgnore: true*/ process.cwd(), "local-server");
-const serverScriptPath = path.join(/*turbopackIgnore: true*/ serverDir, "server.py");
-const winVenvPython = path.join(/*turbopackIgnore: true*/ serverDir, ".voxcpm-venv", "Scripts", "python.exe");
-const unixVenvPython = path.join(/*turbopackIgnore: true*/ serverDir, ".voxcpm-venv", "bin", "python");
-const bashLauncherPath = path.join(/*turbopackIgnore: true*/ process.cwd(), "scripts", "voxcpm-local.sh");
+const pidFile = path.join(/*turbopackIgnore: true*/ dataDir, "voxcpm-local.pid");
+const getProjectRoot = () => (globalThis as { process?: NodeJS.Process }).process?.cwd() ?? ".";
+const projectRoot = getProjectRoot();
+const serverDir = [projectRoot, "local-server"].join(path.sep);
+const serverScriptPath = [serverDir, "server.py"].join(path.sep);
+const winVenvPython = [serverDir, ".voxcpm-venv", "Scripts", "python.exe"].join(path.sep);
+const unixVenvPython = [serverDir, ".voxcpm-venv", "bin", "python"].join(path.sep);
+const bashLauncherPath = [projectRoot, "scripts", "voxcpm-local.sh"].join(path.sep);
 
 async function fileExists(targetPath: string) {
-  return fs.access(targetPath).then(() => true).catch(() => false);
+  return fs.access(/*turbopackIgnore: true*/ targetPath).then(() => true).catch(() => false);
 }
 
 async function readPid() {
   try {
-    const pid = Number((await fs.readFile(pidFile, "utf8")).trim());
+    const pid = Number((await fs.readFile(/*turbopackIgnore: true*/ pidFile, "utf8")).trim());
     return Number.isInteger(pid) && pid > 0 ? pid : null;
   } catch {
     return null;
@@ -86,7 +87,7 @@ async function reachable() {
 
 function runHiddenCommand(command: string, args: string[], timeoutMs = 4000): Promise<string> {
   return new Promise((resolve) => {
-    execFile(command, args, { windowsHide: true, timeout: timeoutMs }, (_err, stdout) => {
+    execFile(/*turbopackIgnore: true*/ command, /*turbopackIgnore: true*/ args, { windowsHide: true, timeout: timeoutMs }, (_err, stdout) => {
       resolve(stdout || "");
     });
   });
@@ -169,7 +170,7 @@ export async function GET() {
 
   const pidAlive = pid ? isAlive(pid) : false;
   if (pid && !pidAlive && !isReachable) {
-    await fs.rm(pidFile, { force: true }).catch(() => undefined);
+    await fs.rm(/*turbopackIgnore: true*/ pidFile, { force: true }).catch(() => undefined);
   }
 
   return NextResponse.json({
@@ -203,23 +204,23 @@ export async function POST() {
   }
 
   await ensureDataDirs();
-  const logPath = path.join(logsDir, "voxcpm-local.log");
+  const logPath = path.join(/*turbopackIgnore: true*/ logsDir, "voxcpm-local.log");
   const MAX_LOG_BYTES = 5 * 1024 * 1024;
   let logOpenFlag: "a" | "w" = "a";
   try {
-    const stat = await fs.stat(logPath);
+    const stat = await fs.stat(/*turbopackIgnore: true*/ logPath);
     if (stat.size > MAX_LOG_BYTES) {
       logOpenFlag = "w";
     }
   } catch {
     // Log file does not exist yet
   }
-  const logFd = openSync(logPath, logOpenFlag);
+  const logFd = openSync(/*turbopackIgnore: true*/ logPath, logOpenFlag);
 
   try {
     // Keep detached=false on Windows so libuv applies CREATE_NO_WINDOW and never pops up a CMD window
-    const child = spawn(launchConfig.command, launchConfig.args, {
-      cwd: launchConfig.cwd,
+    const child = spawn(/*turbopackIgnore: true*/ launchConfig.command, /*turbopackIgnore: true*/ launchConfig.args, {
+      cwd: /*turbopackIgnore: true*/ launchConfig.cwd,
       detached: process.platform !== "win32",
       shell: false,
       windowsHide: true,
@@ -237,7 +238,7 @@ export async function POST() {
 
     child.unref();
     if (child.pid) {
-      await fs.writeFile(pidFile, String(child.pid), "utf8");
+      await fs.writeFile(/*turbopackIgnore: true*/ pidFile, String(child.pid), "utf8");
     }
 
     return NextResponse.json({ started: true, pid: child.pid ?? null });
@@ -259,6 +260,6 @@ export async function DELETE() {
     await killPortListenersWindows(LOCAL_PORT);
   }
 
-  await fs.rm(pidFile, { force: true }).catch(() => undefined);
+  await fs.rm(/*turbopackIgnore: true*/ pidFile, { force: true }).catch(() => undefined);
   return NextResponse.json({ stopped: true });
 }

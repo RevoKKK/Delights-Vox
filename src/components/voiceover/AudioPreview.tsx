@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileText, Pause, Play, Volume2 } from "lucide-react";
+import { Download, FileText, FolderOpen, Layers, Pause, Play, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface AudioResult {
@@ -19,8 +19,21 @@ function loudnessBadgeLabel(target?: string): string {
   return "";
 }
 
+function formatReadableTimestamp(raw: string): string {
+  if (!raw) return "";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
 interface AudioPreviewProps {
   result?: AudioResult;
+  onOpenChunks?: () => void;
 }
 
 function formatTime(seconds: number) {
@@ -32,7 +45,7 @@ function formatTime(seconds: number) {
   return `${minutes}:${remainder}`;
 }
 
-export function AudioPreview({ result }: AudioPreviewProps) {
+export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playbackRateRef = useRef(1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -40,13 +53,14 @@ export function AudioPreview({ result }: AudioPreviewProps) {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
-  // Reset timeline ONLY when a new audio file loads
+  // Reset timeline ONLY when a new audio file or refreshed master version loads
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     if (audioRef.current) {
       audioRef.current.pause();
+      audioRef.current.load();
       audioRef.current.playbackRate = playbackRateRef.current;
     }
   }, [result?.audioUrl]);
@@ -86,10 +100,6 @@ export function AudioPreview({ result }: AudioPreviewProps) {
     setCurrentTime(nextTime);
   }
 
-  function changePlaybackRate(rate: number) {
-    setPlaybackRate(rate);
-  }
-
   function handleDownload() {
     if (!result) return;
     const link = document.createElement("a");
@@ -98,6 +108,15 @@ export function AudioPreview({ result }: AudioPreviewProps) {
     document.body.appendChild(link);
     link.click();
     link.remove();
+  }
+
+  async function handleOpenFolder() {
+    if (!result?.jobId) return;
+    await fetch("/api/storage/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId: result.jobId })
+    }).catch(() => undefined);
   }
 
   function handleDownloadSrt(preset: "youtube" | "tiktok") {
@@ -110,18 +129,29 @@ export function AudioPreview({ result }: AudioPreviewProps) {
     link.remove();
   }
 
+  const formattedDate = result ? formatReadableTimestamp(result.createdAt) : "";
+
   return (
     <section className="studio-card-bg rounded-2xl border p-5">
-      <div className="flex items-center gap-3">
-        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent/15 text-studio-accent">
-          <Volume2 size={19} />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent/15 text-studio-accent">
+            <Volume2 size={19} />
+          </div>
+          <h2 className="text-base font-semibold text-studio-text sm:text-lg">Audio Preview</h2>
         </div>
-        <h2 className="text-base font-semibold text-studio-text sm:text-lg">Audio Preview</h2>
+
+        {result?.loudnessTarget && loudnessBadgeLabel(result.loudnessTarget) && (
+          <span className="shrink-0 whitespace-nowrap rounded-full border border-studio-accent/35 bg-studio-accent/12 px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-studio-accent">
+            {loudnessBadgeLabel(result.loudnessTarget)}
+          </span>
+        )}
       </div>
 
       {result ? (
-        <div className="mt-4 grid gap-3.5">
-          <div className="studio-control-bg rounded-xl border p-3.5">
+        <div className="mt-4 grid gap-3">
+          {/* Player Box */}
+          <div className="studio-control-bg grid gap-3 rounded-xl border p-3.5">
             <audio
               ref={audioRef}
               preload="metadata"
@@ -134,118 +164,137 @@ export function AudioPreview({ result }: AudioPreviewProps) {
               onEnded={() => setIsPlaying(false)}
             />
 
-            <div className="grid gap-3">
-              <div className="flex items-center gap-3">
+            {/* Row 1: Play + Progress Bar */}
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void togglePlayback()}
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-studio-accentContrast shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
+                aria-label={isPlaying ? "Pause preview audio" : "Play preview audio"}
+              >
+                {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+              </button>
+
+              <div className="min-w-0 flex-1">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-studio-muted">
+                  <span className="truncate font-medium text-studio-accent">Master WAV</span>
+                  <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">
+                    {formatTime(currentTime)} / {formatTime(duration)}
+                  </span>
+                </div>
+
+                <div className="group relative flex h-5 w-full items-center">
+                  <div className="pointer-events-none h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700/60">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-studio-accent to-studio-secondary"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-studio-accent shadow-sm transition-transform group-hover:scale-110 dark:border-studio-ink"
+                    style={{ left: `${progress}%` }}
+                  />
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={progress}
+                    onChange={(event) => seek(Number(event.target.value))}
+                    className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                    aria-label={`Seek ${result.filename}`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Speed Toggle + Edit Chunks */}
+            <div className="flex items-center justify-between gap-2 border-t border-studio-border/60 pt-2.5">
+              <div className="studio-soft-chip-bg inline-flex rounded-lg border p-0.5">
+                {[0.8, 1, 1.2].map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => setPlaybackRate(rate)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold tabular-nums transition ${
+                      playbackRate === rate
+                        ? "bg-studio-accent text-studio-accentContrast shadow-sm"
+                        : "text-studio-muted hover:text-studio-text"
+                    }`}
+                  >
+                    {rate.toFixed(1)}x
+                  </button>
+                ))}
+              </div>
+
+              {result.jobId && onOpenChunks && (
                 <button
                   type="button"
-                  onClick={() => void togglePlayback()}
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-studio-accent text-studio-accentContrast shadow-sm shadow-studio-accent/25 transition hover:bg-studio-accentHover"
-                  aria-label={isPlaying ? "Pause preview audio" : "Play preview audio"}
+                  onClick={onOpenChunks}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-studio-accent/45 bg-studio-accent/12 px-2.5 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+                  title="Edit or regenerate individual segments"
                 >
-                  {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+                  <Layers size={13} />
+                  Edit Chunks
                 </button>
+              )}
+            </div>
 
-                <div className="min-w-0 flex-1">
-                  <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-studio-muted">
-                    <span className="truncate font-medium text-studio-accent">Generated master</span>
-                    <span className="shrink-0 font-medium tabular-nums">
-                      {formatTime(currentTime)} / {formatTime(duration)}
-                    </span>
-                  </div>
-
-                  {/* Studio Teal Filled Seek Bar */}
-                  <div className="group relative flex h-5 w-full items-center">
-                    <div className="pointer-events-none h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700/60">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-studio-accent to-studio-secondary"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-studio-accent shadow-sm transition-transform group-hover:scale-110 dark:border-studio-ink"
-                      style={{ left: `${progress}%` }}
-                    />
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={progress}
-                      onChange={(event) => seek(Number(event.target.value))}
-                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-                      aria-label={`Seek ${result.filename}`}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="studio-soft-chip-bg flex rounded-lg border p-0.5">
-                  {[0.8, 1, 1.2].map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      onClick={() => changePlaybackRate(rate)}
-                      className={`rounded-md px-2 py-1 text-xs font-semibold tabular-nums transition ${
-                        playbackRate === rate
-                          ? "bg-studio-accent text-studio-accentContrast shadow-sm"
-                          : "text-studio-muted hover:text-studio-text"
-                      }`}
-                    >
-                      {rate.toFixed(1)}x
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1.5">
+            {/* Row 3: Uniform 2x2 Action Grid (never wraps unevenly) */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-studio-accent px-3 text-xs font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover"
+              >
+                <Download size={13} />
+                Download WAV
+              </button>
+              <button
+                type="button"
+                disabled={!result.jobId}
+                onClick={() => void handleOpenFolder()}
+                className="studio-soft-chip-bg inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent disabled:opacity-45"
+                title="Open project folder in File Explorer"
+              >
+                <FolderOpen size={13} />
+                Open Folder
+              </button>
+              {result.jobId && (
+                <>
                   <button
                     type="button"
-                    onClick={handleDownload}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-studio-accent/40 bg-studio-accent/12 px-3 py-1.5 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+                    onClick={() => handleDownloadSrt("youtube")}
+                    className="studio-soft-chip-bg inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                    title="Download YouTube (16:9) Myanmar-optimized SRT subtitles"
                   >
-                    <Download size={13} />
-                    Download
+                    <FileText size={13} />
+                    YouTube SRT
                   </button>
-                  {result.jobId && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadSrt("youtube")}
-                        className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
-                        title="Download YouTube (16:9) Myanmar-optimized SRT subtitles"
-                      >
-                        <FileText size={13} />
-                        YT SRT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadSrt("tiktok")}
-                        className="studio-soft-chip-bg inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
-                        title="Download TikTok / Shorts (9:16) Myanmar-optimized SRT subtitles"
-                      >
-                        <FileText size={13} />
-                        TikTok SRT
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadSrt("tiktok")}
+                    className="studio-soft-chip-bg inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent"
+                    title="Download TikTok / Shorts (9:16) Myanmar-optimized SRT subtitles"
+                  >
+                    <FileText size={13} />
+                    TikTok SRT
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="grid gap-1.5 px-0.5 text-xs text-studio-muted">
-            <span className="selectable break-all font-mono font-medium text-studio-text">{result.filename}</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span>
-                Provider: {result.provider} · {result.createdAt}
-              </span>
-              {loudnessBadgeLabel(result.loudnessTarget) && (
-                <span className="rounded-full border border-studio-accent/35 bg-studio-accent/12 px-2 py-0.5 text-[10px] font-semibold text-studio-accent">
-                  {loudnessBadgeLabel(result.loudnessTarget)} · 48kHz 24-bit
-                </span>
-              )}
-            </div>
+          {/* Clean Compact Footer Metadata */}
+          <div className="flex flex-col gap-0.5 px-0.5 text-xs text-studio-muted">
+            <span className="selectable truncate font-mono font-medium text-studio-text" title={result.filename}>
+              {result.filename}
+            </span>
+            <span className="text-[11px] tabular-nums">
+              48kHz 24-bit · {result.provider}
+              {formattedDate ? ` · ${formattedDate}` : ""}
+            </span>
           </div>
         </div>
       ) : (

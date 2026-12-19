@@ -1,0 +1,85 @@
+{
+  "jobId": "job_20261219_145350_60skg",
+  "audioFile": "Test.wav",
+  "consistencySeed": 1208493043,
+  "cloneMode": "high_fidelity",
+  "cloneStrength": 2,
+  "inferenceTimesteps": 20,
+  "emotion": "neutral",
+  "styleIntensity": "subtle",
+  "speed": 1,
+  "denoiseReference": false,
+  "normalizeText": true,
+  "referenceFile": "reference.wav",
+  "referenceFilename": "KHK Voice Sample.WAV",
+  "referenceMimeType": "audio/wav",
+  "chunks": [
+    {
+      "index": 0,
+      "text": "လကုန်ခါနီး ဆိုရင် ကျွန်တော်တို့ဆီမှာ အလိုလို ဖြစ်ပေါ်လာတတ်တဲ့ မေးခွန်းတစ်ခု ရှိပါတယ်။",
+      "file": "chunk-0000-take-1.wav",
+      "emotion": "curious",
+      "speed": 1,
+      "seed": 1208493043,
+      "takes": 1,
+      "activeTakeId": 1,
+      "takeHistory": [
+        {
+          "id": 1,
+          "file": "chunk-0000-take-1.wav",
+          "text": "လကုန်ခါနီး ဆိုရင် ကျွန်တော်တို့ဆီမှာ အလိုလို ဖြစ်ပေါ်လာတတ်တဲ့ မေးခွန်းတစ်ခု ရှိပါတယ်။",
+          "emotion": "curious",
+          "seed": 1208493043,
+          "seconds": 3.864,
+          "charsPerSecond": 12.94,
+          "medianF0Hz": 103.3,
+          "activeRmsDbfs": -22.48,
+          "createdAt": "2026-12-19T08:24:23.782Z"
+        }
+      ],
+      "seconds": 3.864,
+      "charsPerSecond": 12.94,
+      "medianF0Hz": 103.3,
+      "activeRmsDbfs": -22.48,
+      "masteredSeconds": 3.67,
+      "actualPauseAfterMs": 320
+    },
+    {
+      "index": 1,
+      "text": "အဲဒါကတော့ \"ငါ့ ပိုက်ဆံတွေ ဘယ်ရောက်သွားတာလဲ?\" ဆိုတဲ့ မေးခွန်းပါပဲ။",
+      "file": "chunk-0001-take-1.wav",
+      "emotion": "curious",
+      "vocalizations": [
+        "sighs"
+      ],
+      "speed": 1,
+      "seed": 1208493043,
+      "takes": 1,
+      "activeTakeId": 1,
+      "takeHistory": [
+        {
+          "id": 1,
+          "file": "chunk-0001-take-1.wav",
+          "text": "အဲဒါကတော့ \"ငါ့ ပိုက်ဆံတွေ ဘယ်ရောက်သွားတာလဲ?\" ဆိုတဲ့ မေးခွန်းပါပဲ။",
+          "emotion": "curious",
+          "vocalizations": [
+            "sighs"
+          ],
+          "seed": 1208493043,
+          "seconds": 3.072,
+          "charsPerSecond": 13.67,
+          "medianF0Hz": 96.6,
+          "activeRmsDbfs": -23.32,
+          "createdAt": "2026-12-19T08:24:57.419Z"
+        }
+      ],
+      "seconds": 3.072,
+      "charsPerSecond": 13.67,
+      "medianF0Hz": 96.6,
+      "activeRmsDbfs": -23.32,
+      "masteredSeconds": 2.97,
+      "actualPauseAfterMs": 0
+    }
+  ],
+  "updatedAt": "2026-12-19T08:24:57.523Z"
+}

@@ -1,8 +1,12 @@
 "use client";
 
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
+  ChevronDown,
   Eraser,
+  FilePlus2,
   FileText,
   KeyRound,
   Keyboard,
@@ -20,6 +24,7 @@ import {
   stripInlineEmotionTags,
   VOCALIZATION_PRESETS
 } from "@/lib/emotion-tags";
+import { countSpokenWords } from "@/lib/language-utils";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script-limits";
 import {
   DEFAULT_AUTO_TAG_MODEL,
@@ -33,6 +38,8 @@ interface ScriptInputProps {
   error?: string;
   onTitleChange: (value: string) => void;
   onScriptChange: (value: string) => void;
+  onNewProject?: () => void;
+  newProjectDisabled?: boolean;
 }
 
 type TagCategory = "emotion" | "delivery" | "vocalization" | "pause";
@@ -53,7 +60,7 @@ const AUTO_TAG_MODEL_SESSION_KEY = "delights-autotag-model-v1";
 const emotionItems = EMOTION_PRESETS.filter((item) => item.category === "emotion");
 const deliveryItems = EMOTION_PRESETS.filter((item) => item.category === "delivery");
 
-export function ScriptInput({ title, script, error, onTitleChange, onScriptChange }: ScriptInputProps) {
+export function ScriptInput({ title, script, error, onTitleChange, onScriptChange, onNewProject, newProjectDisabled }: ScriptInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [activeCategory, setActiveCategory] = useState<TagCategory>("emotion");
   const [toolbarOpen, setToolbarOpen] = useState(true);
@@ -70,10 +77,36 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
   const [keyError, setKeyError] = useState("");
   const [pendingAutoTag, setPendingAutoTag] = useState(false);
 
+  const [autoIncludeEmotion, setAutoIncludeEmotion] = useState(true);
+  const [autoIncludePause, setAutoIncludePause] = useState(true);
+  const [autoIncludeVocalization, setAutoIncludeVocalization] = useState(true);
   const [autoTagging, setAutoTagging] = useState(false);
+  const [autoMenuOpen, setAutoMenuOpen] = useState(false);
+  const autoMenuRef = useRef<HTMLDivElement | null>(null);
   const [autoTagStatus, setAutoTagStatus] = useState("");
   const [autoTagError, setAutoTagError] = useState("");
   const [undoScript, setUndoScript] = useState<string | null>(null);
+
+  const autoSelectedCount =
+    Number(autoIncludeEmotion) + Number(autoIncludePause) + Number(autoIncludeVocalization);
+
+  useEffect(() => {
+    if (!autoMenuOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (autoMenuRef.current && !autoMenuRef.current.contains(event.target as Node)) {
+        setAutoMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setAutoMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [autoMenuOpen]);
 
   useEffect(() => {
     try {
@@ -141,9 +174,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
 
   const spokenText = useMemo(() => stripInlineEmotionTags(script).trim(), [script]);
 
-  const spokenWordCount = useMemo(() => {
-    return spokenText ? spokenText.split(/\s+/).filter(Boolean).length : 0;
-  }, [spokenText]);
+  const spokenWordCount = useMemo(() => countSpokenWords(spokenText), [spokenText]);
 
   function insertTag(tag: string) {
     const textarea = textareaRef.current;
@@ -192,8 +223,13 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
     setAutoTagError("");
     setAutoTagStatus("");
 
+    if (!autoIncludeEmotion && !autoIncludePause && !autoIncludeVocalization) {
+      setAutoTagError("Select at least one tag type (Emotion, Pause, or Vocalization).");
+      return;
+    }
+
     if (spokenText.length < 10) {
-      setAutoTagError("Enter at least 10 characters of script before using Auto Add.");
+      setAutoTagError("Enter at least 10 characters of script before using Auto Tags.");
       return;
     }
 
@@ -202,7 +238,13 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
       const response = await fetch("/api/script/auto-tag", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script, model: autoTagModel })
+        body: JSON.stringify({
+          script,
+          model: autoTagModel,
+          includeEmotion: autoIncludeEmotion,
+          includePause: autoIncludePause,
+          includeVocalization: autoIncludeVocalization
+        })
       });
       const data = (await response.json()) as {
         ok?: boolean;
@@ -245,12 +287,18 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
   function handleAutoAddClick() {
     if (autoTagging) return;
     if (!geminiConfigured) {
+      setAutoMenuOpen(false);
       setPendingAutoTag(spokenText.length >= 10);
       setKeyError("");
       setKeySaveStatus("idle");
       setKeyModalOpen(true);
       return;
     }
+    if (autoSelectedCount === 0) {
+      setAutoMenuOpen(true);
+      return;
+    }
+    setAutoMenuOpen(false);
     void runAutoAddTags();
   }
 
@@ -333,18 +381,30 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
             <FileText size={13} />
             {script.length}/{MAX_SCRIPT_CHARACTERS.toLocaleString()}
           </span>
+          {onNewProject && (
+            <button
+              type="button"
+              disabled={newProjectDisabled}
+              onClick={onNewProject}
+              title="Start a new project (clears project name & script)"
+              className="studio-soft-chip-bg inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <FilePlus2 size={12} />
+              New Project
+            </button>
+          )}
         </div>
       </div>
 
       <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-studio-muted" htmlFor="title">
-        Title
+        Project Name
       </label>
       <input
         id="title"
         maxLength={100}
         value={title}
         onChange={(event) => onTitleChange(event.target.value)}
-        placeholder="Optional script title"
+        placeholder="e.g. Placebo Ep 01 (becomes folder & WAV name)"
         className="studio-control-bg mb-4 w-full rounded-xl border px-3.5 py-2.5 text-sm text-studio-text outline-none transition placeholder:text-studio-muted/65 focus:border-studio-accent"
       />
 
@@ -361,48 +421,145 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
             <Sparkles size={13} className="text-studio-accent" />
             {toolbarOpen ? "Hide Voice Tags" : "Voice Tags"}
           </button>
+          <div ref={autoMenuRef} className="relative inline-flex items-stretch">
+            <div className="inline-flex items-stretch overflow-hidden rounded-full border border-studio-accent/40 bg-studio-accent/15">
+              <button
+                type="button"
+                onClick={handleAutoAddClick}
+                disabled={autoTagging || (geminiConfigured && spokenText.length < 10)}
+                title={
+                  !geminiConfigured
+                    ? "Set up Gemini API key to run Auto Tags"
+                    : spokenText.length < 10
+                      ? "Paste at least 10 characters of script to use Auto Tags"
+                      : autoSelectedCount === 0
+                        ? "Choose at least one tag type"
+                        : `Auto Tags (${autoSelectedCount}/3 selected) using ${autoTagModel} — keeps original text untouched`
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {autoTagging ? <Loader2 size={12} className="animate-spin" /> : <WandSparkles size={12} />}
+                <span>
+                  {autoTagging
+                    ? "Tagging..."
+                    : autoSelectedCount < 3
+                      ? `Auto Tags (${autoSelectedCount}/3)`
+                      : "Auto Tags"}
+                </span>
+              </button>
+              <span aria-hidden="true" className="w-px bg-studio-accent/30" />
+              <button
+                type="button"
+                disabled={autoTagging}
+                onClick={() => setAutoMenuOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={autoMenuOpen}
+                aria-label="Auto Tags options and Gemini settings"
+                title="Choose tag types & Gemini model"
+                className="relative inline-flex items-center justify-center px-2 py-1 text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <ChevronDown size={13} className={`transition-transform ${autoMenuOpen ? "rotate-180" : ""}`} />
+                {!geminiConfigured && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-400"
+                  />
+                )}
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={handleAutoAddClick}
-            disabled={autoTagging || (geminiConfigured && spokenText.length < 10)}
-            title={
-              !geminiConfigured
-                ? "Configure Gemini API key to auto-insert voice tags without changing your text"
-                : spokenText.length < 10
-                  ? "Paste at least 10 characters of script to use Auto Add"
-                  : `Auto-insert voice & pause tags using ${autoTagModel} without changing a single word`
-            }
-            className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-accent/15 px-3 py-1 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {autoTagging ? <Loader2 size={12} className="animate-spin" /> : <WandSparkles size={12} />}
-            {autoTagging ? "Adding Tags..." : "Auto Add"}
-          </button>
+            {autoMenuOpen && (
+              <div
+                role="menu"
+                className="studio-card-bg absolute right-0 top-full z-30 mt-2 w-64 rounded-xl border border-studio-border p-2 shadow-xl"
+              >
+                <div className="mb-1.5 flex items-center justify-between px-2 pt-0.5 text-[11px] font-semibold uppercase tracking-wide text-studio-muted">
+                  <span>Auto Tags Options</span>
+                  <span className="tabular-nums text-studio-accent">{autoSelectedCount}/3</span>
+                </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setPendingAutoTag(false);
-              setKeyError("");
-              setKeySaveStatus("idle");
-              setKeyModalOpen(true);
-            }}
-            title={
-              geminiConfigured
-                ? `Gemini Auto Add (${autoTagModel}) · Key ${maskedGeminiKey}`
-                : "Set Gemini API Key & Model for Auto Add"
-            }
-            aria-label="Gemini API key and model settings"
-            className="studio-soft-chip-bg relative grid h-7 w-7 place-items-center rounded-full border text-studio-muted transition hover:border-studio-accent/60 hover:text-studio-text"
-          >
-            <KeyRound size={12} />
-            <span
-              aria-hidden="true"
-              className={`absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full ${
-                geminiConfigured ? "bg-studio-accent" : "bg-amber-400"
-              }`}
-            />
-          </button>
+                <div className="grid gap-1">
+                  {[
+                    {
+                      label: "Emotion & Delivery",
+                      hint: "[calm], [serious], [storytelling]",
+                      checked: autoIncludeEmotion,
+                      toggle: () => setAutoIncludeEmotion((v) => !v)
+                    },
+                    {
+                      label: "Pause",
+                      hint: "[pause 0.3s] – [pause 1.5s]",
+                      checked: autoIncludePause,
+                      toggle: () => setAutoIncludePause((v) => !v)
+                    },
+                    {
+                      label: "Vocalization",
+                      hint: "[sigh], [laughing], [Uhm]",
+                      checked: autoIncludeVocalization,
+                      toggle: () => setAutoIncludeVocalization((v) => !v)
+                    }
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={item.checked}
+                      onClick={item.toggle}
+                      className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                        item.checked
+                          ? "bg-studio-accent/12 text-studio-text"
+                          : "text-studio-muted hover:bg-studio-panelSoft hover:text-studio-text"
+                      }`}
+                    >
+                      <span className="grid gap-0.5">
+                        <span className="text-xs font-semibold leading-tight text-studio-text">{item.label}</span>
+                        <span className="text-[11px] leading-tight text-studio-muted">{item.hint}</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`grid h-4 w-4 shrink-0 place-items-center rounded border transition ${
+                          item.checked
+                            ? "border-studio-accent bg-studio-accent text-studio-accentContrast"
+                            : "border-studio-border bg-transparent"
+                        }`}
+                      >
+                        {item.checked && <Check size={11} strokeWidth={3} />}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="my-1.5 border-t border-studio-border/80" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoMenuOpen(false);
+                    setPendingAutoTag(false);
+                    setKeyError("");
+                    setKeySaveStatus("idle");
+                    setKeyModalOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-studio-panelSoft"
+                >
+                  <span className="inline-flex items-center gap-2 font-medium text-studio-text">
+                    <KeyRound size={13} className="text-studio-muted" />
+                    <span>Gemini Key &amp; Model</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        geminiConfigured ? "bg-emerald-500" : "bg-amber-400"
+                      }`}
+                    />
+                    <span className={geminiConfigured ? "text-studio-muted" : "text-amber-500 dark:text-amber-300"}>
+                      {geminiConfigured ? "Ready" : "Set Key"}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {undoScript !== null && (
             <button
@@ -500,7 +657,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
         <span className="font-medium tabular-nums text-studio-muted">{spokenWordCount} spoken words</span>
       </div>
 
-      {/* Gemini Auto Add Model & API Key Modal */}
+      {/* Gemini Auto Tags Model & API Key Modal */}
       {keyModalOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 px-4 backdrop-blur-sm">
           <section
@@ -516,7 +673,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
                 </div>
                 <div>
                   <h2 id="voiceover-gemini-key-title" className="text-base font-semibold text-studio-text">
-                    Gemini Auto Add Settings
+                    Gemini Auto Tags Settings
                   </h2>
                   <p className="text-xs text-studio-muted">
                     Choose model and API key for voice tagging (original text stays unchanged).

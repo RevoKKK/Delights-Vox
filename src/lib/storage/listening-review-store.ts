@@ -1,58 +1,52 @@
 import fs from "node:fs/promises";
-import { atomicWriteFile, ensureDataDirs, localIsoString, reviewsDir, safeJoin } from "../file-utils";
-import { parseMarkdown, serializeMarkdown, toNumber } from "../markdown-utils";
+import { atomicWriteFile, ensureDataDirs, localIsoString } from "../file-utils";
 import type { ListeningReview } from "../types";
+import { findProjectDirSync, getProjectReviewFile, JOB_ID_REGEX } from "./project-store";
 
-function reviewPath(jobId: string) {
-  if (!/^job_[a-zA-Z0-9_-]+$/.test(jobId)) throw new Error("Invalid job id");
-  return safeJoin(reviewsDir, `${jobId}.md`);
+function requireReviewPath(jobId: string) {
+  if (!JOB_ID_REGEX.test(jobId)) throw new Error("Invalid job id");
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) {
+    const err = new Error("History item not found") as NodeJS.ErrnoException;
+    err.code = "ENOENT";
+    throw err;
+  }
+  return getProjectReviewFile(projectDir);
 }
 
 export async function saveListeningReview(input: Omit<ListeningReview, "overallScore" | "updatedAt">) {
   await ensureDataDirs();
-  const overallScore = Math.round(((input.speakerSimilarity + input.burmesePronunciation + input.naturalness + input.noise) / 4) * 20);
-  const review: ListeningReview = { ...input, overallScore, updatedAt: localIsoString() };
-  await atomicWriteFile(
-    reviewPath(input.jobId),
-    serializeMarkdown(
-      {
-        jobId: review.jobId,
-        speakerSimilarity: review.speakerSimilarity,
-        burmesePronunciation: review.burmesePronunciation,
-        naturalness: review.naturalness,
-        noise: review.noise,
-        overallScore: review.overallScore,
-        approval: review.approval,
-        hasNotes: Boolean(input.notes),
-        updatedAt: review.updatedAt
-      },
-      input.notes || "Human listening QA review."
-    )
+  const overallScore = Math.round(
+    ((input.speakerSimilarity + input.burmesePronunciation + input.naturalness + input.noise) / 4) * 20
   );
+  const review: ListeningReview = {
+    ...input,
+    notes: input.notes?.trim() || "",
+    overallScore,
+    updatedAt: localIsoString()
+  };
+  await atomicWriteFile(requireReviewPath(input.jobId), `${JSON.stringify(review, null, 2)}\n`);
   return review;
 }
 
 export async function readListeningReview(jobId: string): Promise<ListeningReview | undefined> {
+  if (!JOB_ID_REGEX.test(jobId)) return undefined;
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) return undefined;
+
   try {
-    const parsed = parseMarkdown(await fs.readFile(reviewPath(jobId), "utf8"));
+    const raw = await fs.readFile(getProjectReviewFile(projectDir), "utf8");
+    const parsed = JSON.parse(raw) as Partial<ListeningReview>;
     return {
       jobId,
-      speakerSimilarity: toNumber(parsed.frontmatter.speakerSimilarity),
-      burmesePronunciation: toNumber(parsed.frontmatter.burmesePronunciation),
-      naturalness: toNumber(parsed.frontmatter.naturalness),
-      noise: toNumber(parsed.frontmatter.noise),
-      overallScore: toNumber(parsed.frontmatter.overallScore),
-      approval: parsed.frontmatter.approval === "approved" ? "approved" : "review_needed",
-      // New records carry hasNotes; for older records fall back to the placeholder check.
-      notes:
-        "hasNotes" in parsed.frontmatter
-          ? parsed.frontmatter.hasNotes === "true"
-            ? parsed.body
-            : ""
-          : parsed.body === "Human listening QA review."
-            ? ""
-            : parsed.body,
-      updatedAt: parsed.frontmatter.updatedAt || ""
+      speakerSimilarity: Number(parsed.speakerSimilarity || 0),
+      burmesePronunciation: Number(parsed.burmesePronunciation || 0),
+      naturalness: Number(parsed.naturalness || 0),
+      noise: Number(parsed.noise || 0),
+      overallScore: Number(parsed.overallScore || 0),
+      approval: parsed.approval === "approved" ? "approved" : "review_needed",
+      notes: typeof parsed.notes === "string" ? parsed.notes : "",
+      updatedAt: parsed.updatedAt || ""
     };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
@@ -61,7 +55,8 @@ export async function readListeningReview(jobId: string): Promise<ListeningRevie
 }
 
 export async function deleteListeningReview(jobId: string) {
-  await fs.unlink(reviewPath(jobId)).catch((error) => {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-  });
+  if (!JOB_ID_REGEX.test(jobId)) return;
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) return;
+  await fs.rm(getProjectReviewFile(projectDir), { force: true }).catch(() => undefined);
 }

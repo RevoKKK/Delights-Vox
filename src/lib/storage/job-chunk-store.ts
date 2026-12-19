@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { clampChunkSpeed } from "../audio-utils";
 import { normalizeStyleIntensity, normalizeVoiceEmotion } from "../emotion-tags";
-import { dataDir, sanitizeFilename } from "../file-utils";
+import { sanitizeFilename } from "../file-utils";
+import { findProjectDirSync, getProjectChunksDirPath, JOB_ID_REGEX } from "./project-store";
 import type { CloneMode, LoudnessTarget, StyleIntensity, VoiceEmotion, VoiceVocalization } from "../types";
 
 export const MAX_TAKES_PER_CHUNK = 5;
@@ -68,18 +69,21 @@ export interface JobChunkManifest {
   updatedAt: string;
 }
 
-const jobChunksRoot = path.join(dataDir, "job-chunks");
 const SAFE_CHUNK_WAV_REGEX = /^chunk-\d{4}(?:-take-\d+)?\.wav$/;
 
 export function validateJobId(jobId: string) {
-  return /^job_[a-zA-Z0-9_-]+$/.test(jobId);
+  return JOB_ID_REGEX.test(jobId);
 }
 
 export function getJobChunksDir(jobId: string) {
   if (!validateJobId(jobId)) {
     throw new Error("Invalid job id.");
   }
-  return path.join(jobChunksRoot, jobId);
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) {
+    throw new Error("Project folder not found for job.");
+  }
+  return getProjectChunksDirPath(projectDir);
 }
 
 export function buildChunkTakeFilename(chunkIndex: number, takeId: number) {
@@ -185,7 +189,9 @@ function normalizeManifest(raw: Partial<JobChunkManifest>, jobId: string): JobCh
 
 export async function readJobChunkManifest(jobId: string): Promise<JobChunkManifest | null> {
   if (!validateJobId(jobId)) return null;
-  const manifestPath = path.join(getJobChunksDir(jobId), "manifest.json");
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) return null;
+  const manifestPath = path.join(getProjectChunksDirPath(projectDir), "manifest.json");
   try {
     const raw = await fs.readFile(manifestPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<JobChunkManifest>;
@@ -312,5 +318,7 @@ export async function pruneChunkTakeHistory(
 
 export async function deleteJobChunkBundle(jobId: string) {
   if (!validateJobId(jobId)) return;
-  await fs.rm(getJobChunksDir(jobId), { recursive: true, force: true }).catch(() => undefined);
+  const projectDir = findProjectDirSync(jobId);
+  if (!projectDir) return;
+  await fs.rm(getProjectChunksDirPath(projectDir), { recursive: true, force: true }).catch(() => undefined);
 }

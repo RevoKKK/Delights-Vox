@@ -1,0 +1,153 @@
+{
+  "jobId": "job_20261219_150319_04vzy",
+  "audioFile": "Test.wav",
+  "consistencySeed": 1208493043,
+  "cloneMode": "high_fidelity",
+  "cloneStrength": 2,
+  "inferenceTimesteps": 20,
+  "emotion": "neutral",
+  "styleIntensity": "subtle",
+  "speed": 1,
+  "denoiseReference": false,
+  "normalizeText": true,
+  "referenceFile": "reference.wav",
+  "referenceFilename": "KHK Voice Sample.WAV",
+  "referenceMimeType": "audio/wav",
+  "chunks": [
+    {
+      "index": 0,
+      "text": "လကုန်ခါနီး ဆိုရင် ကျွန်တော်တို့ဆီမှာ အလိုလို ဖြစ်ပေါ်လာတတ်တဲ့ မေးခွန်းတစ်ခု ရှိပါတယ်။",
+      "file": "chunk-0000-take-1.wav",
+      "emotion": "curious",
+      "speed": 1,
+      "seed": 1208493043,
+      "takes": 1,
+      "activeTakeId": 1,
+      "takeHistory": [
+        {
+          "id": 1,
+          "file": "chunk-0000-take-1.wav",
+          "text": "လကုန်ခါနီး ဆိုရင် ကျွန်တော်တို့ဆီမှာ အလိုလို ဖြစ်ပေါ်လာတတ်တဲ့ မေးခွန်းတစ်ခု ရှိပါတယ်။",
+          "emotion": "curious",
+          "seed": 1208493043,
+          "seconds": 4,
+          "charsPerSecond": 12.5,
+          "medianF0Hz": 155.8,
+          "activeRmsDbfs": -18.3,
+          "createdAt": "2026-12-19T08:33:48.488Z"
+        }
+      ],
+      "seconds": 4,
+      "charsPerSecond": 12.5,
+      "medianF0Hz": 155.8,
+      "activeRmsDbfs": -18.3,
+      "masteredSeconds": 3.49,
+      "actualPauseAfterMs": 320
+    },
+    {
+      "index": 1,
+      "text": "အဲဒါကတော့",
+      "file": "chunk-0001-take-3.wav",
+      "emotion": "curious",
+      "vocalizations": [
+        "giggles",
+        "chuckles"
+      ],
+      "speed": 1,
+      "seed": 1208807230,
+      "takes": 3,
+      "activeTakeId": 3,
+      "takeHistory": [
+        {
+          "id": 1,
+          "file": "chunk-0001-take-1.wav",
+          "text": "အဲဒါကတော့",
+          "emotion": "curious",
+          "vocalizations": [
+            "laughs"
+          ],
+          "seed": 1208493043,
+          "seconds": 1.28,
+          "charsPerSecond": 4.69,
+          "medianF0Hz": 130.4,
+          "activeRmsDbfs": -19.04,
+          "createdAt": "2026-12-19T08:33:56.357Z"
+        },
+        {
+          "id": 2,
+          "file": "chunk-0001-take-2.wav",
+          "text": "အဲဒါကတော့",
+          "emotion": "curious",
+          "vocalizations": [
+            "giggles"
+          ],
+          "seed": 1208702501,
+          "seconds": 1.12,
+          "charsPerSecond": 5.36,
+          "medianF0Hz": 163.4,
+          "activeRmsDbfs": -15.63,
+          "createdAt": "2026-12-19T08:35:34.527Z"
+        },
+        {
+          "id": 3,
+          "file": "chunk-0001-take-3.wav",
+          "text": "အဲဒါကတော့",
+          "emotion": "curious",
+          "vocalizations": [
+            "giggles",
+            "chuckles"
+          ],
+          "seed": 1208807230,
+          "seconds": 1.28,
+          "charsPerSecond": 4.69,
+          "medianF0Hz": 171.4,
+          "activeRmsDbfs": -18.34,
+          "createdAt": "2026-12-19T08:35:51.071Z"
+        }
+      ],
+      "seconds": 1.28,
+      "charsPerSecond": 4.69,
+      "medianF0Hz": 171.4,
+      "activeRmsDbfs": -18.34,
+      "masteredSeconds": 0.61,
+      "actualPauseAfterMs": 120
+    },
+    {
+      "index": 2,
+      "text": "\"ငါ့ ပိုက်ဆံတွေ ဘယ်ရောက်သွားတာလဲ?\" ဆိုတဲ့ မေးခွန်းပါပဲ။",
+      "file": "chunk-0002-take-1.wav",
+      "emotion": "shouting",
+      "trailingVocalizations": [
+        "deep breath"
+      ],
+      "speed": 1,
+      "seed": 1208493043,
+      "takes": 1,
+      "activeTakeId": 1,
+      "takeHistory": [
+        {
+          "id": 1,
+          "file": "chunk-0002-take-1.wav",
+          "text": "\"ငါ့ ပိုက်ဆံတွေ ဘယ်ရောက်သွားတာလဲ?\" ဆိုတဲ့ မေးခွန်းပါပဲ။",
+          "emotion": "shouting",
+          "trailingVocalizations": [
+            "deep breath"
+          ],
+          "seed": 1208493043,
+          "seconds": 2.56,
+          "charsPerSecond": 13.67,
+          "medianF0Hz": 123.7,
+          "activeRmsDbfs": -19.51,
+          "createdAt": "2026-12-19T08:34:20.816Z"
+        }
+      ],
+      "seconds": 2.56,
+      "charsPerSecond": 13.67,
+      "medianF0Hz": 123.7,
+      "activeRmsDbfs": -19.51,
+      "masteredSeconds": 2.465,
+      "actualPauseAfterMs": 0
+    }
+  ],
+  "updatedAt": "2026-12-19T08:35:51.162Z"
+}

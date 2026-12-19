@@ -171,11 +171,18 @@ export interface JobRecord {
   id: string;
   scriptId: string;
   title: string;
+  projectFolder?: string;
   provider: string;
   format: OutputFormat;
   speed: number;
   emotion: VoiceEmotion;
   styleIntensity?: StyleIntensity;
+  cloneMode?: CloneMode;
+  cloneStrength?: number;
+  inferenceTimesteps?: number;
+  denoiseReference?: boolean;
+  normalizeText?: boolean;
+  voiceDescription?: string;
   loudnessTarget?: LoudnessTarget;
   status: JobStatus;
   audioFile?: string;

@@ -18,7 +18,7 @@ public static class DwmRoundedCorner {
     }
 } catch {}
 
-$AppVersion     = "v1.0.0"
+$AppVersion     = "v1.0.2"
 $ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot       = Split-Path -Parent $ScriptDir
 $ServerDir      = Join-Path $RepoRoot "local-server"
@@ -281,7 +281,7 @@ function Open-StudioWindow([bool]$EnsureNext = $true) {
 }
 
 # ------------------------------------------------------------------
-# Polished Dark Studio Teal Splash Screen (zero border flash + v1.0.0)
+# Polished Dark Studio Teal Splash Screen (zero border flash + v1.0.2)
 # ------------------------------------------------------------------
 $splashLogo = Load-ImageNoLock $SplashPng
 if (-not $splashLogo) { $splashLogo = Load-ImageNoLock $SourcePng }

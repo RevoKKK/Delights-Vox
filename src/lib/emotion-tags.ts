@@ -30,18 +30,12 @@ export const VOICE_EMOTIONS = [
 export type VoiceEmotion = (typeof VOICE_EMOTIONS)[number];
 
 export const VOICE_VOCALIZATIONS = [
-  "laughs",
-  "chuckles",
-  "giggles",
-  "sighs",
-  "gasp",
-  "clears throat",
-  "coughs",
-  "snorts",
-  "crying",
-  "yawn",
-  "exhales",
-  "deep breath"
+  "laughing",
+  "sigh",
+  "uhm",
+  "shh",
+  "surprise",
+  "hnn"
 ] as const;
 
 export type VoiceVocalization = (typeof VOICE_VOCALIZATIONS)[number];
@@ -92,19 +86,22 @@ export const EMOTION_PRESETS: EmotionPresetMeta[] = [
 ];
 
 export const VOCALIZATION_PRESETS: VocalizationPresetMeta[] = [
-  { id: "laughs", label: "Laughs", tag: "[laughs]", hint: "Warm natural laughter before line" },
-  { id: "chuckles", label: "Chuckles", tag: "[chuckles]", hint: "Light amused chuckle" },
-  { id: "giggles", label: "Giggles", tag: "[giggles]", hint: "Playful light giggle" },
-  { id: "sighs", label: "Sighs", tag: "[sighs]", hint: "Soft weary or relieved sigh" },
-  { id: "gasp", label: "Gasp", tag: "[gasp]", hint: "Sudden surprised intake of breath" },
-  { id: "clears throat", label: "Clears Throat", tag: "[clears throat]", hint: "Brief throat clear before speaking" },
-  { id: "coughs", label: "Coughs", tag: "[coughs]", hint: "Short light cough" },
-  { id: "snorts", label: "Snorts", tag: "[snorts]", hint: "Short amused or dismissive snort" },
-  { id: "crying", label: "Crying", tag: "[crying]", hint: "Tearful, choked-up voice" },
-  { id: "yawn", label: "Yawn", tag: "[yawn]", hint: "Sleepy, tired yawn" },
-  { id: "exhales", label: "Exhales", tag: "[exhales]", hint: "Audible slow exhale" },
-  { id: "deep breath", label: "Deep Breath", tag: "[deep breath]", hint: "Steady deep inhale before line" }
+  { id: "laughing", label: "Laugh", tag: "[laughing]", hint: "Natural laughter (VoxCPM2 native)" },
+  { id: "sigh", label: "Sigh", tag: "[sigh]", hint: "Soft weary or relieved sigh (VoxCPM2 native)" },
+  { id: "uhm", label: "Uhm", tag: "[Uhm]", hint: "Brief thoughtful hesitation (VoxCPM2 native)" },
+  { id: "shh", label: "Shh", tag: "[Shh]", hint: "Quiet hushing sound (VoxCPM2 native)" },
+  { id: "surprise", label: "Surprise", tag: "[Surprise-wa]", hint: "Surprised reaction (VoxCPM2 native)" },
+  { id: "hnn", label: "Hnn", tag: "[Dissatisfaction-hnn]", hint: "Skeptical or dissatisfied hum (VoxCPM2 native)" }
 ];
+
+export const VOXCPM2_VOCALIZATION_TAGS: Record<VoiceVocalization, string> = {
+  laughing: "[laughing]",
+  sigh: "[sigh]",
+  uhm: "[Uhm]",
+  shh: "[Shh]",
+  surprise: "[Surprise-wa]",
+  hnn: "[Dissatisfaction-hnn]"
+};
 
 export const PAUSE_PRESETS = [
   { label: "Pause 0.3s", tag: "[pause 0.3s]" },
@@ -127,27 +124,30 @@ const EMOTION_ALIASES: Record<string, VoiceEmotion> = {
 };
 
 const VOCALIZATION_ALIASES: Record<string, VoiceVocalization> = {
-  laugh: "laughs",
-  laughing: "laughs",
-  chuckle: "chuckles",
-  chuckling: "chuckles",
-  giggle: "giggles",
-  giggling: "giggles",
-  sigh: "sighs",
-  sighing: "sighs",
-  gasps: "gasp",
-  gasping: "gasp",
-  cough: "coughs",
-  coughing: "coughs",
-  snort: "snorts",
-  cry: "crying",
-  sobs: "crying",
-  sobbing: "crying",
-  yawns: "yawn",
-  yawning: "yawn",
-  exhale: "exhales",
-  inhales: "deep breath",
-  breath: "deep breath"
+  laugh: "laughing",
+  laughs: "laughing",
+  chuckle: "laughing",
+  chuckles: "laughing",
+  chuckling: "laughing",
+  giggle: "laughing",
+  giggles: "laughing",
+  giggling: "laughing",
+  sighs: "sigh",
+  sighing: "sigh",
+  exhale: "sigh",
+  exhales: "sigh",
+  "deep breath": "sigh",
+  inhales: "sigh",
+  breath: "sigh",
+  um: "uhm",
+  "surprise-wa": "surprise",
+  "surprise-yo": "surprise",
+  gasp: "surprise",
+  gasps: "surprise",
+  gasping: "surprise",
+  "dissatisfaction-hnn": "hnn",
+  snort: "hnn",
+  snorts: "hnn"
 };
 
 export const INLINE_TAG_REGEX =
@@ -305,84 +305,6 @@ const EMOTION_PROMPTS: Record<Exclude<VoiceEmotion, "neutral">, Record<StyleInte
   }
 };
 
-const VOCALIZATION_LEAD_PROMPTS: Record<VoiceVocalization, Record<StyleIntensity, string>> = {
-  laughs: {
-    subtle: "with a brief light laugh",
-    balanced: "beginning with a warm natural laugh",
-    expressive: "laughing warmly while speaking"
-  },
-  chuckles: {
-    subtle: "with a subtle amused chuckle",
-    balanced: "beginning with a light soft chuckle",
-    expressive: "chuckling warmly with amusement"
-  },
-  giggles: {
-    subtle: "with a slight playful giggle",
-    balanced: "beginning with a light playful giggle",
-    expressive: "giggling playfully while speaking"
-  },
-  sighs: {
-    subtle: "with a subtle soft sigh",
-    balanced: "beginning with a soft natural sigh",
-    expressive: "with a deep audible weary sigh"
-  },
-  gasp: {
-    subtle: "with a slight surprised breath",
-    balanced: "beginning with a short surprised gasp",
-    expressive: "with a sharp audible gasp of shock"
-  },
-  "clears throat": {
-    subtle: "clearing throat lightly before speaking",
-    balanced: "clearing throat briefly before speaking",
-    expressive: "audible throat clearing before speaking clearly"
-  },
-  coughs: {
-    subtle: "with a very brief light cough before speaking",
-    balanced: "beginning with a short light cough",
-    expressive: "with an audible brief cough before speaking"
-  },
-  snorts: {
-    subtle: "with a slight amused breath",
-    balanced: "beginning with a short amused snort",
-    expressive: "with a sharp amused snort before speaking"
-  },
-  crying: {
-    subtle: "with a slightly choked-up tearful voice",
-    balanced: "tearful, trembling, holding back tears",
-    expressive: "crying softly with sobbing emotional breaks"
-  },
-  yawn: {
-    subtle: "with a slightly sleepy drowsy tone",
-    balanced: "beginning with a soft sleepy yawn",
-    expressive: "yawning sleepily while speaking"
-  },
-  exhales: {
-    subtle: "with a gentle breath out",
-    balanced: "beginning with a slow audible exhale",
-    expressive: "with a long relieved exhale before speaking"
-  },
-  "deep breath": {
-    subtle: "taking a steady breath before speaking",
-    balanced: "taking a calm deep breath before speaking",
-    expressive: "taking an audible deep inhale before speaking"
-  }
-};
-
-const VOCALIZATION_TAIL_PROMPTS: Record<VoiceVocalization, string> = {
-  laughs: "ending with a warm light laugh",
-  chuckles: "ending with a soft chuckle",
-  giggles: "ending with a light giggle",
-  sighs: "ending with a soft sigh",
-  gasp: "ending with a brief gasp",
-  "clears throat": "ending with a brief throat clear",
-  coughs: "ending with a brief cough",
-  snorts: "ending with a short amused snort",
-  crying: "trailing off tearfully",
-  yawn: "ending with a sleepy yawn",
-  exhales: "ending with a slow exhale",
-  "deep breath": "ending with a steady breath"
-};
-
 export function speedGuidanceText(speed: number): string {
   if (speed <= 0.85) return "slow, deliberate pacing";
   if (speed <= 0.95) return "slightly slower pacing";
@@ -391,20 +313,73 @@ export function speedGuidanceText(speed: number): string {
   return "";
 }
 
+export function toVoxCPM2VocalizationTag(cue: VoiceVocalization | string): string {
+  const parsed = parseVoiceVocalization(cue);
+  return parsed ? VOXCPM2_VOCALIZATION_TAGS[parsed] : "";
+}
+
+const INLINE_BRACKET_TOKEN_REGEX = /\[([^\]]+)\]/g;
+
+export function formatTextWithVoxCPM2Vocalizations(
+  rawText: string,
+  leadingVocalizations: VoiceVocalization[] = [],
+  trailingVocalizations: VoiceVocalization[] = []
+): { text: string; hasNativeTag: boolean } {
+  let hasNativeTag = false;
+
+  const normalizedBody = rawText
+    .replace(INLINE_BRACKET_TOKEN_REGEX, (fullMatch, inner: string) => {
+      const trimmed = inner.trim();
+      const lower = trimmed.toLowerCase();
+      if (/^question-(ah|ei|en|oh)$/.test(lower)) {
+        hasNativeTag = true;
+        return `[Question-${lower.slice("question-".length)}]`;
+      }
+      if (lower === "surprise-yo") {
+        hasNativeTag = true;
+        return "[Surprise-yo]";
+      }
+      const parsed = parseVoiceVocalization(trimmed);
+      if (parsed) {
+        hasNativeTag = true;
+        return VOXCPM2_VOCALIZATION_TAGS[parsed];
+      }
+      return fullMatch;
+    })
+    .trim();
+
+  const leadTags = leadingVocalizations.map((cue) => toVoxCPM2VocalizationTag(cue)).filter(Boolean);
+  const tailTags = trailingVocalizations.map((cue) => toVoxCPM2VocalizationTag(cue)).filter(Boolean);
+
+  let result = normalizedBody;
+  if (leadTags.length > 0) {
+    const prefix = leadTags.join(" ");
+    if (!result.startsWith(prefix)) {
+      result = result ? `${prefix} ${result}` : prefix;
+    }
+    hasNativeTag = true;
+  }
+  if (tailTags.length > 0) {
+    const suffix = tailTags.join(" ");
+    if (!result.endsWith(suffix)) {
+      result = result ? `${result} ${suffix}` : suffix;
+    }
+    hasNativeTag = true;
+  }
+
+  return { text: result, hasNativeTag };
+}
+
 export function buildEmotionControlPrompt(
   emotion: VoiceEmotion,
   speed: number,
   intensity: StyleIntensity = "balanced",
-  vocalizations: VoiceVocalization[] = [],
-  trailingVocalizations: VoiceVocalization[] = []
+  _vocalizations: VoiceVocalization[] = [],
+  _trailingVocalizations: VoiceVocalization[] = []
 ): string {
   const normalizedEmotion = normalizeVoiceEmotion(emotion);
   const normalizedIntensity = normalizeStyleIntensity(intensity);
   const parts: string[] = [];
-
-  for (const cue of vocalizations) {
-    parts.push(VOCALIZATION_LEAD_PROMPTS[cue][normalizedIntensity]);
-  }
 
   if (normalizedEmotion !== "neutral") {
     parts.push(EMOTION_PROMPTS[normalizedEmotion][normalizedIntensity]);
@@ -412,10 +387,6 @@ export function buildEmotionControlPrompt(
 
   const pace = speedGuidanceText(speed);
   if (pace) parts.push(pace);
-
-  for (const cue of trailingVocalizations) {
-    parts.push(VOCALIZATION_TAIL_PROMPTS[cue]);
-  }
 
   return parts.join(", ");
 }
@@ -486,10 +457,17 @@ export function splitTaggedScriptIntoChunks(
         last.pauseAfterMs = Math.min(4000, (last.pauseAfterMs ?? 0) + pauseMs);
       }
     } else {
+      const isSpecialNativeTag =
+        /^question-(ah|ei|en|oh)$/.test(fullInner) || fullInner === "surprise-yo";
       const vocalization = parseVoiceVocalization(fullInner);
-      if (vocalization) {
-        flushPendingSpan();
-        pendingVocalizations.push(vocalization);
+      if (vocalization || isSpecialNativeTag) {
+        const nativeTag = isSpecialNativeTag
+          ? fullInner === "surprise-yo"
+            ? "[Surprise-yo]"
+            : `[Question-${fullInner.slice("question-".length)}]`
+          : VOXCPM2_VOCALIZATION_TAGS[vocalization!];
+        const needsLeadSpace = pendingSpan.length > 0 && !/[\s\n]$/.test(pendingSpan);
+        pendingSpan += `${needsLeadSpace ? " " : ""}${nativeTag} `;
       } else {
         const nextEmotion = normalizeVoiceEmotion(fullInner);
         if (nextEmotion !== activeEmotion) {
@@ -508,11 +486,24 @@ export function splitTaggedScriptIntoChunks(
   pendingSpan += normalized.slice(lastIndex);
   flushPendingSpan();
 
-  if (pendingVocalizations.length > 0 && result.length > 0) {
-    const last = result[result.length - 1];
-    last.trailingVocalizations = [...(last.trailingVocalizations ?? []), ...pendingVocalizations];
-    last.hasExplicitEmotion = true;
+  const merged: TaggedScriptChunk[] = [];
+  for (const item of result) {
+    const spokenOnly = stripInlineEmotionTags(item.text);
+    const hasNativeInline = formatTextWithVoxCPM2Vocalizations(item.text).hasNativeTag;
+    if (!spokenOnly && hasNativeInline && merged.length > 0) {
+      const prev = merged[merged.length - 1];
+      prev.text = `${prev.text.trimEnd()} ${item.text.trim()}`;
+      prev.hasExplicitEmotion = true;
+      if (item.pauseAfterMs) {
+        prev.pauseAfterMs = Math.min(4000, (prev.pauseAfterMs ?? 0) + item.pauseAfterMs);
+      }
+      continue;
+    }
+    if (hasNativeInline) {
+      item.hasExplicitEmotion = true;
+    }
+    merged.push(item);
   }
 
-  return result;
+  return merged;
 }

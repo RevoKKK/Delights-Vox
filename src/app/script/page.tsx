@@ -60,6 +60,10 @@ interface ScriptSessionState {
   script?: string;
   model?: string;
   keepBurmese?: boolean;
+  rewriteText?: boolean;
+  includeEmotion?: boolean;
+  includePause?: boolean;
+  includeVocalization?: boolean;
   autoEmotionTags?: boolean;
   rewrittenScript?: string;
 }
@@ -82,7 +86,10 @@ export default function ScriptPage() {
   const [modelsSource, setModelsSource] = useState<"live" | "curated">("curated");
   const [modelsLoading, setModelsLoading] = useState(false);
   const [keepBurmese, setKeepBurmese] = useState(true);
-  const [autoEmotionTags, setAutoEmotionTags] = useState(true);
+  const [rewriteText, setRewriteText] = useState(true);
+  const [includeEmotion, setIncludeEmotion] = useState(true);
+  const [includePause, setIncludePause] = useState(true);
+  const [includeVocalization, setIncludeVocalization] = useState(true);
   const [status, setStatus] = useState<RewriteStatus>("idle");
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -106,7 +113,22 @@ export default function ScriptPage() {
         if (typeof saved.script === "string") setScript(saved.script);
         if (typeof saved.model === "string" && saved.model.trim()) setModel(saved.model);
         if (typeof saved.keepBurmese === "boolean") setKeepBurmese(saved.keepBurmese);
-        if (typeof saved.autoEmotionTags === "boolean") setAutoEmotionTags(saved.autoEmotionTags);
+        if (typeof saved.rewriteText === "boolean") setRewriteText(saved.rewriteText);
+        if (typeof saved.includeEmotion === "boolean") {
+          setIncludeEmotion(saved.includeEmotion);
+        } else if (typeof saved.autoEmotionTags === "boolean") {
+          setIncludeEmotion(saved.autoEmotionTags);
+        }
+        if (typeof saved.includePause === "boolean") {
+          setIncludePause(saved.includePause);
+        } else if (typeof saved.autoEmotionTags === "boolean") {
+          setIncludePause(saved.autoEmotionTags);
+        }
+        if (typeof saved.includeVocalization === "boolean") {
+          setIncludeVocalization(saved.includeVocalization);
+        } else if (typeof saved.autoEmotionTags === "boolean") {
+          setIncludeVocalization(saved.autoEmotionTags);
+        }
         if (typeof saved.rewrittenScript === "string") setRewrittenScript(saved.rewrittenScript);
       }
     } catch {
@@ -124,14 +146,17 @@ export default function ScriptPage() {
         script,
         model,
         keepBurmese,
-        autoEmotionTags,
+        rewriteText,
+        includeEmotion,
+        includePause,
+        includeVocalization,
         rewrittenScript
       };
       sessionStorage.setItem(SCRIPT_SESSION_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [sessionHydrated, title, script, model, keepBurmese, autoEmotionTags, rewrittenScript]);
+  }, [sessionHydrated, title, script, model, keepBurmese, rewriteText, includeEmotion, includePause, includeVocalization, rewrittenScript]);
 
   const loadGeminiModels = useCallback(async () => {
     setModelsLoading(true);
@@ -222,7 +247,15 @@ export default function ScriptPage() {
     return () => window.clearTimeout(timeout);
   }, [rewrittenScript, syncVoiceOverDraft]);
 
+  const hasAnyTagOption = includeEmotion || includePause || includeVocalization;
+  const hasAnyAction = rewriteText || hasAnyTagOption;
+
   async function rewriteScript() {
+    if (!hasAnyAction) {
+      setStatus("failed");
+      setError("Enable at least one option (Rewrite, Emotion, Pause, or Vocalization).");
+      return;
+    }
     if (scriptError) {
       setStatus("failed");
       setError(scriptError);
@@ -237,7 +270,16 @@ export default function ScriptPage() {
       const response = await fetch("/api/rewrite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, script, model, keepBurmese, autoEmotionTags })
+        body: JSON.stringify({
+          title,
+          script,
+          model,
+          keepBurmese,
+          rewriteText,
+          includeEmotion,
+          includePause,
+          includeVocalization
+        })
       });
       const data = (await response.json()) as RewriteResponse;
       if (!response.ok || data.status === "failed" || !data.rewrittenScript) {
@@ -357,7 +399,7 @@ export default function ScriptPage() {
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
             <span className={scriptError ? "font-medium text-red-600 dark:text-red-400" : "text-studio-muted"}>
-              {scriptError || "Gemini will rewrite this into narration-ready spoken flow."}
+              {scriptError || (rewriteText ? "Gemini will rewrite this into narration-ready spoken flow." : "Tag-only mode: Gemini will insert selected tags without changing a single word.")}
             </span>
             <span className="font-medium tabular-nums text-studio-muted">
               {script.trim().split(/\s+/).filter(Boolean).length} words
@@ -437,39 +479,109 @@ export default function ScriptPage() {
                 </select>
               </div>
 
-              <label className="studio-control-bg flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm font-medium text-studio-muted">
+              <div className="studio-control-bg grid gap-2.5 rounded-xl border p-3.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-studio-muted">
+                  Processing Options
+                </span>
+
+                <label className="flex cursor-pointer items-start justify-between gap-3 text-sm">
+                  <span className="grid gap-0.5">
+                    <span className="font-medium text-studio-text">Rewrite Narration</span>
+                    <span className="text-xs text-studio-muted">
+                      Polish wording for spoken flow. Turn off to keep original text untouched.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={rewriteText}
+                    onChange={(event) => setRewriteText(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-studio-accent"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-studio-border/60 pt-2.5 text-sm">
+                  <span className="grid gap-0.5">
+                    <span className="font-medium text-studio-text">Emotion &amp; Delivery Tags</span>
+                    <span className="text-xs text-studio-muted">
+                      Tone &amp; delivery shifts like [calm], [serious], [storytelling].
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={includeEmotion}
+                    onChange={(event) => setIncludeEmotion(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-studio-accent"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-studio-border/60 pt-2.5 text-sm">
+                  <span className="grid gap-0.5">
+                    <span className="font-medium text-studio-text">Pause Tags</span>
+                    <span className="text-xs text-studio-muted">
+                      Natural beats and dramatic breaks like [pause 0.6s], [pause 1.0s].
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={includePause}
+                    onChange={(event) => setIncludePause(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-studio-accent"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-studio-border/60 pt-2.5 text-sm">
+                  <span className="grid gap-0.5">
+                    <span className="font-medium text-studio-text">Vocalization Cues</span>
+                    <span className="text-xs text-studio-muted">
+                      Native VoxCPM2 cues like [sigh], [laughing], [Uhm].
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={includeVocalization}
+                    onChange={(event) => setIncludeVocalization(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-studio-accent"
+                  />
+                </label>
+              </div>
+
+              <label
+                className={`studio-control-bg flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm font-medium text-studio-muted transition ${
+                  rewriteText ? "" : "opacity-55"
+                }`}
+              >
                 <span>Keep Burmese language</span>
                 <input
                   type="checkbox"
+                  disabled={!rewriteText}
                   checked={keepBurmese}
                   onChange={(event) => setKeepBurmese(event.target.checked)}
                   className="h-4 w-4 accent-studio-accent"
                 />
               </label>
 
-              <label className="studio-control-bg flex items-start justify-between gap-3 rounded-xl border px-3.5 py-3 text-sm font-medium text-studio-muted">
-                <span className="grid gap-0.5">
-                  <span className="text-studio-text">Auto-add Emotion &amp; Pause Tags</span>
-                  <span className="text-xs font-normal text-studio-muted">
-                    Insert supported tags like [calm], [serious], [sighs], and [pause 0.6s] automatically.
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={autoEmotionTags}
-                  onChange={(event) => setAutoEmotionTags(event.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0 accent-studio-accent"
-                />
-              </label>
+              {!hasAnyAction && (
+                <p className="text-xs font-medium text-amber-600 dark:text-amber-300">
+                  Enable at least one processing option above.
+                </p>
+              )}
 
               <button
                 type="button"
-                disabled={Boolean(scriptError) || status === "rewriting"}
+                disabled={Boolean(scriptError) || !hasAnyAction || status === "rewriting"}
                 onClick={rewriteScript}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent hover:bg-studio-accentHover px-5 py-3.5 text-sm font-semibold text-studio-accentContrast shadow-md shadow-studio-accent/25 transition disabled:cursor-not-allowed disabled:bg-studio-border disabled:bg-none disabled:text-studio-muted disabled:shadow-none"
               >
                 {status === "rewriting" ? <Loader2 size={17} className="animate-spin" /> : <Sparkles size={17} />}
-                {status === "rewriting" ? "Rewriting..." : "Rewrite Narration"}
+                {status === "rewriting"
+                  ? rewriteText
+                    ? "Rewriting..."
+                    : "Adding Tags..."
+                  : rewriteText
+                    ? hasAnyTagOption
+                      ? "Rewrite & Add Tags"
+                      : "Rewrite Narration"
+                    : "Add Tags Only"}
               </button>
             </div>
           </section>
@@ -497,9 +609,11 @@ export default function ScriptPage() {
             <p className="mt-3 text-xs leading-relaxed text-studio-muted sm:text-sm">
               {status === "idle" && "Waiting for a valid script."}
               {status === "rewriting" &&
-                (autoEmotionTags
-                  ? "Sending the script to Gemini for narration rewrite with emotion and pause tags."
-                  : "Sending the script to Gemini for narration rewrite.")}
+                (rewriteText
+                  ? hasAnyTagOption
+                    ? "Sending the script to Gemini for narration rewrite with your selected tags."
+                    : "Sending the script to Gemini for narration rewrite."
+                  : "Adding your selected voice tags without changing a single word of the original script.")}
               {status === "completed" &&
                 (syncStatus === "synced"
                   ? "Rewrite is synced. Open Voice Over to generate audio from the same script."

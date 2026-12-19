@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { detectAudioFileFormat } from "@/lib/audio-utils";
-import { outputsDir, safeJoin } from "@/lib/file-utils";
+import { buildContentDisposition, safePathInside } from "@/lib/file-utils";
+import { findAudioFileAcrossProjects, findProjectDirSync, getProjectStudioDir } from "@/lib/storage/project-store";
 
 export const runtime = "nodejs";
 
@@ -28,18 +29,52 @@ function parseRange(rangeHeader: string | null, fileSize: number) {
 }
 
 export async function GET(request: Request, context: { params: Promise<{ filename: string }> }) {
-  const { filename } = await context.params;
-
-  let filePath: string;
+  const { filename: rawFilename } = await context.params;
+  let filename = rawFilename;
   try {
-    filePath = safeJoin(outputsDir, filename);
+    filename = decodeURIComponent(rawFilename);
   } catch {
-    return NextResponse.json({ error: "Invalid filename" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid filename encoding" }, { status: 400 });
   }
 
   const extension = filename.split(".").pop()?.toLowerCase();
   if (extension !== "mp3" && extension !== "wav") {
     return NextResponse.json({ error: "Unsupported audio format" }, { status: 400 });
+  }
+
+  const url = new URL(request.url);
+  const jobId = url.searchParams.get("jobId")?.trim();
+
+  let filePath: string | null = null;
+  try {
+    if (jobId) {
+      const projectDir = findProjectDirSync(jobId);
+      if (projectDir) {
+        const direct = safePathInside(projectDir, filename);
+        try {
+          await fs.access(direct);
+          filePath = direct;
+        } catch {
+          const studioFile = safePathInside(getProjectStudioDir(projectDir), filename);
+          try {
+            await fs.access(studioFile);
+            filePath = studioFile;
+          } catch {
+            filePath = null;
+          }
+        }
+      }
+    }
+
+    if (!filePath) {
+      filePath = await findAudioFileAcrossProjects(filename);
+    }
+  } catch {
+    return NextResponse.json({ error: "Invalid filename" }, { status: 400 });
+  }
+
+  if (!filePath) {
+    return NextResponse.json({ error: "Audio file not found" }, { status: 404 });
   }
 
   try {
@@ -58,7 +93,7 @@ export async function GET(request: Request, context: { params: Promise<{ filenam
     const headers: Record<string, string> = {
       "Accept-Ranges": "bytes",
       "Content-Type": contentType,
-      "Content-Disposition": `inline; filename="${filename}"`,
+      "Content-Disposition": buildContentDisposition("inline", filename),
       "Content-Length": String(range ? range.end - range.start + 1 : size),
       "Cache-Control": "no-store"
     };
@@ -69,9 +104,7 @@ export async function GET(request: Request, context: { params: Promise<{ filenam
 
     return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
       status: range ? 206 : 200,
-      headers: {
-        ...headers
-      }
+      headers
     });
   } catch {
     return NextResponse.json({ error: "Audio file not found" }, { status: 404 });

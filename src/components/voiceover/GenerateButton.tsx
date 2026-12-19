@@ -28,11 +28,6 @@ export function GenerateButton({
       >
         {loading ? <Loader2 size={17} className="animate-spin" /> : <WandSparkles size={17} />}
         <span>{loading ? "Generating..." : engineLabel}</span>
-        {!loading && !disabled && (
-          <kbd className="hidden rounded-md border border-white/25 bg-white/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-wide text-white/95 sm:inline-block">
-            Ctrl+Enter
-          </kbd>
-        )}
       </button>
       {disabled && disabledReason && (
         <p className="px-1 text-xs font-medium leading-relaxed text-amber-600 dark:text-amber-300">

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildContentDisposition } from "@/lib/file-utils";
 import { buildSrtFromManifest, type SrtPreset } from "@/lib/srt-utils";
 import { readJobChunkManifest, validateJobId } from "@/lib/storage/job-chunk-store";
 
@@ -32,7 +33,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Content-Disposition": `attachment; filename="${stem}_${preset}.srt"`,
+      "Content-Disposition": buildContentDisposition("attachment", `${stem}_${preset}.srt`),
       "Cache-Control": "no-store"
     }
   });

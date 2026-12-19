@@ -1,5 +1,5 @@
 import { stripInlineEmotionTags } from "@/lib/emotion-tags";
-import { localIsoString, pruneStaleCheckpoints } from "@/lib/file-utils";
+import { idStamp, localIsoString, pruneStaleCheckpoints } from "@/lib/file-utils";
 import { detectScriptLanguage } from "@/lib/language-utils";
 import { normalizeBurmeseScript } from "@/lib/burmese-normalizer";
 import { preflightProvider } from "@/lib/provider-capabilities";
@@ -7,7 +7,7 @@ import { getProvider } from "@/lib/providers";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
 import { createJobId, saveJob } from "@/lib/storage/job-store";
 import { readBurmeseLexicon } from "@/lib/storage/burmese-lexicon-store";
-import { saveScript } from "@/lib/storage/script-store";
+import { allocateProjectDir, saveProjectScriptFile } from "@/lib/storage/project-store";
 import { getVoiceProfile } from "@/lib/storage/voice-profile-store";
 import type { GenerateVoiceRequest, GenerateVoiceResult, JobRecord, ProviderPreflightResult } from "@/lib/types";
 
@@ -167,6 +167,8 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
     });
   }
 
+  const originalScript = effectiveInput.script;
+  let normalizedScriptForProject: string | undefined;
   let normalizationChanges = 0;
   if (isBurmeseScript) {
     const lexicon = await readBurmeseLexicon();
@@ -181,6 +183,7 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
       });
     }
     normalizationChanges = normalized.changes.length;
+    normalizedScriptForProject = normalized.normalizedScript;
     effectiveInput = { ...effectiveInput, script: normalized.normalizedScript };
   }
 
@@ -189,17 +192,27 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
     throw new ProviderPreflightError(preflight);
   }
 
-  const scriptRecord = await saveScript({ title: effectiveInput.title, script: effectiveInput.script });
   const jobId = createJobId();
+  const scriptId = `script_${idStamp()}`;
   const createdAt = localIsoString();
+  const projectTitle = effectiveInput.title?.trim() || "Untitled";
+  const { folderName, projectDir } = await allocateProjectDir(jobId, projectTitle, createdAt);
   const baseJob = {
     id: jobId,
-    scriptId: scriptRecord.id,
-    title: scriptRecord.title,
+    scriptId,
+    title: projectTitle,
+    projectFolder: folderName,
     provider: effectiveInput.provider,
     format: effectiveInput.format,
     speed: effectiveInput.speed,
     emotion: effectiveInput.emotion,
+    styleIntensity: effectiveInput.styleIntensity,
+    cloneMode: effectiveInput.cloneMode,
+    cloneStrength: effectiveInput.cloneStrength,
+    inferenceTimesteps: effectiveInput.inferenceTimesteps,
+    denoiseReference: effectiveInput.denoiseReference,
+    normalizeText: effectiveInput.normalizeText,
+    voiceDescription: effectiveInput.voiceDescription,
     loudnessTarget: effectiveInput.loudnessTarget ?? "youtube",
     voiceProfileId: effectiveInput.voiceProfileId,
     lexiconRevision: effectiveInput.lexiconRevision,
@@ -221,6 +234,12 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
       progressMessage: "Preparing audio generation.",
       content: "Generation is in progress."
     });
+    await saveProjectScriptFile(projectDir, {
+      title: projectTitle,
+      originalScript,
+      normalizedScript: normalizedScriptForProject,
+      createdAt
+    });
   } catch (error) {
     activeGenerationJobs.delete(jobId);
     throw error;
@@ -229,13 +248,13 @@ export async function startVoiceGeneration(input: GenerateVoiceRequest): Promise
   void runGeneration({
     baseJob,
     effectiveInput,
-    scriptId: scriptRecord.id,
-    title: scriptRecord.title
+    scriptId,
+    title: projectTitle
   }).catch(() => undefined);
 
   return {
     jobId,
-    scriptId: scriptRecord.id,
+    scriptId,
     status: "generating",
     provider: effectiveInput.provider,
     format: effectiveInput.format,

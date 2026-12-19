@@ -3,7 +3,8 @@ import { z } from "zod";
 import {
   normalizeVoiceEmotion,
   VOICE_EMOTIONS,
-  VOICE_VOCALIZATIONS,
+  parseVoiceVocalization,
+  type VoiceVocalization,
   type VoiceEmotion
 } from "@/lib/emotion-tags";
 import { RemoteProviderError } from "@/lib/providers/hf-utils";
@@ -23,7 +24,15 @@ const regenerateBodySchema = z.object({
     .max(1000, "Segment text must be 1,000 characters or fewer")
     .optional(),
   emotion: emotionOverrideSchema.optional(),
-  vocalizations: z.array(z.enum(VOICE_VOCALIZATIONS)).max(3, "Select at most 3 vocalization cues").optional(),
+  vocalizations: z
+    .array(z.string())
+    .max(3, "Select at most 3 vocalization cues")
+    .transform((items) =>
+      items
+        .map((item) => parseVoiceVocalization(item))
+        .filter((item): item is VoiceVocalization => item !== null)
+    )
+    .optional(),
   seedOffset: z.number().int().min(1).max(100).optional()
 });
 

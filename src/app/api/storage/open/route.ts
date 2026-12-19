@@ -1,25 +1,61 @@
 import { NextResponse } from "next/server";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
-import path from "node:path";
-import { dataDir, ensureDataDirs } from "@/lib/file-utils";
+import {
+  checkpointsDir,
+  dataDir,
+  draftsDir,
+  ensureDataDirs,
+  lexiconDir,
+  logsDir,
+  profilesDir,
+  projectsDir,
+  safePathInside,
+  scriptsDir,
+  sharedDir
+} from "@/lib/file-utils";
+import { findProjectDirSync } from "@/lib/storage/project-store";
 
 export const runtime = "nodejs";
 
 const ALLOWED_FOLDERS: Record<string, string> = {
   data: dataDir,
-  scripts: path.join(dataDir, "scripts"),
-  jobs: path.join(dataDir, "jobs"),
-  outputs: path.join(dataDir, "outputs"),
-  profiles: path.join(dataDir, "profiles"),
-  reviews: path.join(dataDir, "reviews"),
-  memory: path.join(dataDir, "memory")
+  projects: projectsDir,
+  shared: sharedDir,
+  scripts: scriptsDir,
+  profiles: profilesDir,
+  lexicon: lexiconDir,
+  drafts: draftsDir,
+  logs: logsDir,
+  checkpoints: checkpointsDir
 };
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { folderId?: string };
-    const folderPath = body.folderId ? ALLOWED_FOLDERS[body.folderId] : undefined;
+    const body = (await request.json()) as {
+      folderId?: string;
+      jobId?: string;
+      projectFolder?: string;
+    };
+
+    let folderPath: string | undefined;
+
+    if (body.jobId) {
+      const found = findProjectDirSync(body.jobId);
+      if (!found) {
+        return NextResponse.json({ ok: false, error: "Project folder not found." }, { status: 404 });
+      }
+      folderPath = found;
+    } else if (body.projectFolder) {
+      try {
+        folderPath = safePathInside(projectsDir, body.projectFolder);
+      } catch {
+        return NextResponse.json({ ok: false, error: "Invalid project folder." }, { status: 400 });
+      }
+    } else if (body.folderId) {
+      folderPath = ALLOWED_FOLDERS[body.folderId];
+    }
+
     if (!folderPath) {
       return NextResponse.json({ ok: false, error: "Unknown local folder." }, { status: 400 });
     }

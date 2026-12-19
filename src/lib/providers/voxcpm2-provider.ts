@@ -22,6 +22,8 @@ import {
 } from "../audio-utils";
 import {
   buildEmotionControlPrompt,
+  formatTextWithVoxCPM2Vocalizations,
+  stripInlineEmotionTags,
   normalizeStyleIntensity,
   normalizeVoiceEmotion,
   speedGuidanceText,
@@ -31,7 +33,8 @@ import {
   type VoiceEmotion,
   type VoiceVocalization
 } from "../emotion-tags";
-import { ensureDataDirs, idStamp, outputsDir, safeJoin, sanitizeFilename } from "../file-utils";
+import { checkpointsDir, ensureDataDirs, idStamp, safePathInside, sanitizeFilename } from "../file-utils";
+import { buildProjectAudioFilename, findProjectDirSync, getProjectStudioDir } from "../storage/project-store";
 import { REMOTE_TTS_CHUNK_CHARACTERS, REMOTE_TTS_SENTENCE_MAX_CHARACTERS } from "../script-limits";
 import type { GenerateVoiceInput, GenerateVoiceResult, LoudnessTarget, ReferenceAudioPayload } from "../types";
 import { appendGenerationLog } from "../storage/generation-log";
@@ -250,8 +253,13 @@ async function generateChunkDirect(
   includeInlineReference = false
 ): Promise<{ audioBytes: Buffer; medianF0Hz: number }> {
   const controlInstruction = buildControlInstruction(ctx, Boolean(referenceId || ctx.referenceAudio));
+  const preparedText = formatTextWithVoxCPM2Vocalizations(
+    scriptChunk,
+    ctx.vocalizations,
+    ctx.trailingVocalizations
+  );
   const payload = {
-    text: scriptChunk,
+    text: preparedText.text,
     control: controlInstruction,
     reference_id: referenceId ?? null,
     reference_audio_base64: includeInlineReference && ctx.referenceAudio ? ctx.referenceAudio.dataUrl : null,
@@ -259,7 +267,8 @@ async function generateChunkDirect(
     use_prompt_text: false,
     prompt_text: "",
     cfg_value: resolveCloneStrength(ctx),
-    normalize: ctx.normalizeText ?? true,
+    // Disable remote text normalizer when native [laughing]/[sigh]/[Uhm] tags are present so brackets stay intact
+    normalize: preparedText.hasNativeTag ? false : (ctx.normalizeText ?? true),
     denoise: ctx.denoiseReference ?? false,
     inference_timesteps: resolveTimesteps(ctx),
     retry_badcase: true,
@@ -340,11 +349,16 @@ async function submitVoxCPM2Generation(
 ) {
   const cloneStrength = resolveCloneStrength(ctx);
   const denoiseReference = ctx.denoiseReference ?? false;
-  const normalizeText = ctx.normalizeText ?? true;
+  const preparedText = formatTextWithVoxCPM2Vocalizations(
+    scriptChunk,
+    ctx.vocalizations,
+    ctx.trailingVocalizations
+  );
+  const normalizeText = preparedText.hasNativeTag ? false : (ctx.normalizeText ?? true);
   const controlInstruction = buildControlInstruction(ctx, Boolean(uploadedReferencePath));
   const extraParams = resolveExtraGenerateParams(isLocal, ctx.inferenceTimesteps, consistencySeed);
   const data: unknown[] = [
-    scriptChunk,
+    preparedText.text,
     controlInstruction,
     uploadedReferencePath
       ? {
@@ -486,13 +500,144 @@ function countSpokenUnits(text: string): number {
   return trimmed.replace(/\p{M}+/gu, "").length;
 }
 
+function estimateMedianF0HzFromWav(wav: Buffer): number {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
+    return 0;
+  }
+
+  let sampleRate = 48_000;
+  let channels = 1;
+  let bitsPerSample = 24;
+  let dataOffset = -1;
+  let dataLength = 0;
+
+  let pos = 12;
+  while (pos + 8 <= wav.length) {
+    const chunkId = wav.toString("ascii", pos, pos + 4);
+    const chunkSize = wav.readUInt32LE(pos + 4);
+    const bodyStart = pos + 8;
+    if (chunkId === "fmt " && bodyStart + 16 <= wav.length) {
+      channels = wav.readUInt16LE(bodyStart + 2) || 1;
+      sampleRate = wav.readUInt32LE(bodyStart + 4) || 48_000;
+      bitsPerSample = wav.readUInt16LE(bodyStart + 14) || 24;
+    } else if (chunkId === "data") {
+      dataOffset = bodyStart;
+      dataLength = Math.min(chunkSize, wav.length - bodyStart);
+      break;
+    }
+    pos = bodyStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (dataOffset < 0 || dataLength <= 0 || (bitsPerSample !== 16 && bitsPerSample !== 24)) {
+    return 0;
+  }
+
+  const bytesPerSample = bitsPerSample / 8;
+  const bytesPerFrame = bytesPerSample * channels;
+  const totalFrames = Math.floor(dataLength / bytesPerFrame);
+  if (totalFrames < 1024) return 0;
+
+  // Downsample to ~16 kHz mono for fast, octave-stable YIN F0 estimation
+  const stride = Math.max(1, Math.floor(sampleRate / 16_000));
+  const effRate = sampleRate / stride;
+  const sampleCount = Math.floor(totalFrames / stride);
+  const samples = new Float32Array(sampleCount);
+
+  for (let i = 0; i < sampleCount; i += 1) {
+    const byteIdx = dataOffset + i * stride * bytesPerFrame;
+    if (bitsPerSample === 24) {
+      const b0 = wav[byteIdx] ?? 0;
+      const b1 = wav[byteIdx + 1] ?? 0;
+      const b2 = wav[byteIdx + 2] ?? 0;
+      let val = b0 | (b1 << 8) | (b2 << 16);
+      if (val & 0x800000) val |= ~0xffffff;
+      samples[i] = val / 8_388_608;
+    } else {
+      samples[i] = wav.readInt16LE(byteIdx) / 32_768;
+    }
+  }
+
+  const minLag = Math.max(16, Math.floor(effRate / 380)); // 380 Hz upper bound
+  const maxLag = Math.min(Math.floor(effRate / 65), 320); // 65 Hz lower bound
+  const windowSize = maxLag;
+  const frameSize = windowSize + maxLag;
+  if (sampleCount < frameSize) return 0;
+
+  const baseHop = Math.max(160, Math.floor(effRate * 0.02));
+  const maxFrames = 140;
+  const hop = Math.max(baseHop, Math.floor((sampleCount - frameSize) / maxFrames));
+  const diff = new Float32Array(maxLag + 1);
+  const cmndf = new Float32Array(maxLag + 1);
+  const pitches: number[] = [];
+
+  for (let start = 0; start + frameSize <= sampleCount; start += hop) {
+    let mean = 0;
+    for (let i = 0; i < frameSize; i += 1) mean += samples[start + i];
+    mean /= frameSize;
+
+    let energy = 0;
+    for (let i = 0; i < windowSize; i += 1) {
+      const v = samples[start + i] - mean;
+      energy += v * v;
+    }
+    if (Math.sqrt(energy / windowSize) < 0.015) continue;
+
+    diff[0] = 0;
+    cmndf[0] = 1;
+    let runningSum = 0;
+    for (let lag = 1; lag <= maxLag; lag += 1) {
+      let sum = 0;
+      for (let j = 0; j < windowSize; j += 1) {
+        const d = samples[start + j] - samples[start + j + lag];
+        sum += d * d;
+      }
+      diff[lag] = sum;
+      runningSum += sum;
+      cmndf[lag] = runningSum > 0 ? (sum * lag) / runningSum : 1;
+    }
+
+    let bestLag = -1;
+    for (let lag = minLag; lag < maxLag; lag += 1) {
+      if (cmndf[lag] < 0.18) {
+        while (lag + 1 < maxLag && cmndf[lag + 1] < cmndf[lag]) {
+          lag += 1;
+        }
+        bestLag = lag;
+        break;
+      }
+    }
+
+    if (bestLag > minLag && bestLag < maxLag) {
+      const y0 = cmndf[bestLag - 1];
+      const y1 = cmndf[bestLag];
+      const y2 = cmndf[bestLag + 1];
+      const denom = 2 * (2 * y1 - y0 - y2);
+      const refinedLag = denom !== 0 ? bestLag + (y2 - y0) / denom : bestLag;
+      const hz = effRate / refinedLag;
+      if (hz >= 65 && hz <= 380) {
+        pitches.push(hz);
+      }
+    }
+  }
+
+  if (pitches.length < 2) return 0;
+  pitches.sort((a, b) => a - b);
+  const mid = Math.floor(pitches.length / 2);
+  const median = pitches.length % 2 ? pitches[mid] : (pitches[mid - 1] + pitches[mid]) / 2;
+  return Number(median.toFixed(1));
+}
+
 function takeStats(chunkText: string, wav: Buffer, medianF0Hz = 0): TakeStats {
   const measured = measurePcm24Chunk(wav);
-  const textLength = countSpokenUnits(chunkText);
+  const textLength = countSpokenUnits(stripInlineEmotionTags(chunkText));
+  const resolvedF0Hz =
+    Number.isFinite(medianF0Hz) && medianF0Hz > 0
+      ? Number(medianF0Hz.toFixed(1))
+      : estimateMedianF0HzFromWav(wav);
   return {
     charsPerSecond: measured.durationSeconds > 0 ? textLength / measured.durationSeconds : Infinity,
     activeRmsDbfs: measured.activeRmsDbfs,
-    medianF0Hz,
+    medianF0Hz: resolvedF0Hz,
     seconds: measured.durationSeconds,
     clippedRatio: measured.clippedRatio,
     textLength,
@@ -705,7 +850,7 @@ async function masterAndMergeChunks(
 const CHECKPOINT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function getCheckpointsRoot() {
-  return path.join(path.dirname(outputsDir), "checkpoints");
+  return checkpointsDir;
 }
 
 async function pruneOldCheckpoints() {
@@ -1179,9 +1324,15 @@ async function generateRemote(input: GenerateVoiceInput) {
       });
     }
 
+    const projectDir = findProjectDirSync(input.jobId);
+    if (!projectDir) {
+      throw new Error(`Project folder not found for job ${input.jobId}`);
+    }
+    const studioDir = getProjectStudioDir(projectDir);
+    await fs.mkdir(studioDir, { recursive: true });
     const format = "wav";
-    const filename = sanitizeFilename(`${outputStem}.wav`);
-    const audioFilePath = safeJoin(outputsDir, filename);
+    const filename = buildProjectAudioFilename(input.title || "Untitled");
+    const audioFilePath = safePathInside(projectDir, filename);
 
     await appendGenerationLog("merge_started", {
       jobId: input.jobId,
@@ -1193,9 +1344,9 @@ async function generateRemote(input: GenerateVoiceInput) {
 
     let rawAudioFile: string | undefined;
     if (keepRawOutput()) {
-      rawAudioFile = sanitizeFilename(`${outputStem}_raw.wav`);
+      rawAudioFile = "raw.wav";
       const pauses = computeInterChunkPauses(taggedChunks);
-      await mergeWavFiles([...checkpointChunkPaths], safeJoin(outputsDir, rawAudioFile), pauses);
+      await mergeWavFiles([...checkpointChunkPaths], safePathInside(studioDir, rawAudioFile), pauses);
     }
 
     assertNotCancelled();
@@ -1273,7 +1424,7 @@ async function generateRemote(input: GenerateVoiceInput) {
       filename,
       audioFilePath,
       format,
-      localAudioUrl: `/api/audio/${filename}`,
+      localAudioUrl: `/api/audio/${encodeURIComponent(filename)}?jobId=${encodeURIComponent(input.jobId)}`,
       rawAudioFile,
       metadata: {
         inferenceBackend: isLocal ? (useDirectApi ? "local-voxcpm2-direct" : "local-voxcpm2") : "huggingface-space",
@@ -1327,6 +1478,181 @@ async function generateRemote(input: GenerateVoiceInput) {
 }
 
 // --- Single-Chunk Regenerate (with Emotion/Vocalization override + 5-Take History) ---
+const INLINE_CHUNK_PAUSE_REGEX = /\[pause(?:\s+(\d+(?:\.\d+)?)\s*(ms|s)?)?\]/gi;
+
+interface InlinePauseSegment {
+  text: string;
+  pauseAfterMs: number;
+}
+
+function parseInlinePauseSegments(inputText: string): {
+  hasInlinePause: boolean;
+  leadingPauseMs: number;
+  segments: InlinePauseSegment[];
+  spokenOnlyText: string;
+} {
+  INLINE_CHUNK_PAUSE_REGEX.lastIndex = 0;
+  let hasInlinePause = false;
+  let leadingPauseMs = 0;
+  const segments: InlinePauseSegment[] = [];
+
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_CHUNK_PAUSE_REGEX.exec(inputText)) !== null) {
+    hasInlinePause = true;
+    const before = inputText.slice(lastIndex, match.index).trim();
+    if (before) {
+      segments.push({ text: before, pauseAfterMs: 0 });
+    }
+
+    const rawAmount = match[1] ? Number(match[1]) : 0.6;
+    const unit = (match[2] || "s").toLowerCase();
+    const pauseMs = Math.round(
+      Math.min(5000, Math.max(100, Number.isFinite(rawAmount) ? (unit === "ms" ? rawAmount : rawAmount * 1000) : 600))
+    );
+
+    if (segments.length === 0) {
+      leadingPauseMs = Math.min(5000, leadingPauseMs + pauseMs);
+    } else {
+      const prev = segments[segments.length - 1];
+      prev.pauseAfterMs = Math.min(5000, prev.pauseAfterMs + pauseMs);
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  const tail = inputText.slice(lastIndex).trim();
+  if (tail) {
+    segments.push({ text: tail, pauseAfterMs: 0 });
+  }
+
+  return {
+    hasInlinePause,
+    leadingPauseMs,
+    segments,
+    spokenOnlyText: segments.map((item) => item.text).join(" ").trim()
+  };
+}
+
+function parseWavPcmLayout(wav: Buffer) {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("Invalid WAV buffer for inline pause stitching.");
+  }
+  let channels = 1;
+  let sampleRate = 48_000;
+  let bitsPerSample = 24;
+  let dataOffset = -1;
+  let dataLength = 0;
+  let pos = 12;
+
+  while (pos + 8 <= wav.length) {
+    const chunkId = wav.toString("ascii", pos, pos + 4);
+    const chunkSize = wav.readUInt32LE(pos + 4);
+    const bodyStart = pos + 8;
+    if (chunkId === "fmt " && bodyStart + 16 <= wav.length) {
+      channels = wav.readUInt16LE(bodyStart + 2) || 1;
+      sampleRate = wav.readUInt32LE(bodyStart + 4) || 48_000;
+      bitsPerSample = wav.readUInt16LE(bodyStart + 14) || 24;
+    } else if (chunkId === "data") {
+      dataOffset = bodyStart;
+      dataLength = Math.min(chunkSize, wav.length - bodyStart);
+      break;
+    }
+    pos = bodyStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (dataOffset < 0 || dataLength <= 0) {
+    throw new Error("Missing PCM data chunk for inline pause stitching.");
+  }
+
+  const bytesPerSample = bitsPerSample / 8;
+  const blockAlign = channels * bytesPerSample;
+  const alignedLength = dataLength - (dataLength % blockAlign);
+  return {
+    channels,
+    sampleRate,
+    bitsPerSample,
+    bytesPerSample,
+    blockAlign,
+    pcm: Buffer.from(wav.subarray(dataOffset, dataOffset + alignedLength))
+  };
+}
+
+function applyShortEdgeFade(pcm: Buffer, sampleRate: number, channels: number, bitsPerSample: number) {
+  if (bitsPerSample !== 24 && bitsPerSample !== 16) return;
+  const bytesPerSample = bitsPerSample / 8;
+  const blockAlign = channels * bytesPerSample;
+  const totalFrames = Math.floor(pcm.length / blockAlign);
+  const fadeFrames = Math.min(Math.floor(sampleRate * 0.008), Math.floor(totalFrames / 4));
+  if (fadeFrames <= 1) return;
+
+  const scaleFrame = (frameIdx: number, gain: number) => {
+    for (let ch = 0; ch < channels; ch += 1) {
+      const offset = frameIdx * blockAlign + ch * bytesPerSample;
+      if (bitsPerSample === 24) {
+        let val = pcm[offset] | (pcm[offset + 1] << 8) | (pcm[offset + 2] << 16);
+        if (val & 0x800000) val |= ~0xffffff;
+        const next = Math.max(-8_388_608, Math.min(8_388_607, Math.round(val * gain)));
+        pcm[offset] = next & 0xff;
+        pcm[offset + 1] = (next >> 8) & 0xff;
+        pcm[offset + 2] = (next >> 16) & 0xff;
+      } else {
+        const val = pcm.readInt16LE(offset);
+        const next = Math.max(-32_768, Math.min(32_767, Math.round(val * gain)));
+        pcm.writeInt16LE(next, offset);
+      }
+    }
+  };
+
+  for (let i = 0; i < fadeFrames; i += 1) {
+    const gain = i / fadeFrames;
+    scaleFrame(i, gain);
+    scaleFrame(totalFrames - 1 - i, gain);
+  }
+}
+
+function concatPcmWavBuffersWithPauses(wavBuffers: Buffer[], pausesAfterMs: number[], leadingPauseMs = 0): Buffer {
+  const layouts = wavBuffers.map(parseWavPcmLayout);
+  const { channels, sampleRate, bitsPerSample, blockAlign } = layouts[0];
+  const makeSilence = (ms: number) => {
+    if (!ms || ms <= 0) return Buffer.alloc(0);
+    const frames = Math.round((ms / 1000) * sampleRate);
+    return Buffer.alloc(frames * blockAlign);
+  };
+
+  const parts: Buffer[] = [];
+  if (leadingPauseMs > 0) {
+    parts.push(makeSilence(leadingPauseMs));
+  }
+
+  for (let i = 0; i < layouts.length; i += 1) {
+    const pcm = layouts[i].pcm;
+    applyShortEdgeFade(pcm, sampleRate, channels, bitsPerSample);
+    parts.push(pcm);
+    const pauseMs = pausesAfterMs[i] ?? 0;
+    if (pauseMs > 0) {
+      parts.push(makeSilence(pauseMs));
+    }
+  }
+
+  const combinedPcm = Buffer.concat(parts);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + combinedPcm.length, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * blockAlign, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(combinedPcm.length, 40);
+  return Buffer.concat([header, combinedPcm]);
+}
+
 export async function regenerateSingleJobChunk(
   jobId: string,
   chunkIndex: number,
@@ -1403,35 +1729,87 @@ export async function regenerateSingleJobChunk(
     referenceAudio
   };
 
+  const parsedInline = parseInlinePauseSegments(chunkText);
+  if (parsedInline.hasInlinePause && parsedInline.segments.length === 0) {
+    throw new RemoteProviderError("Pause-only chunk text", {
+      publicMessage: "Segment must include spoken text in addition to [pause ...] tags."
+    });
+  }
+  const subSegments = parsedInline.hasInlinePause
+    ? parsedInline.segments
+    : [{ text: chunkText, pauseAfterMs: 0 }];
+  const spokenTextForStats = stripInlineEmotionTags(parsedInline.hasInlinePause ? parsedInline.spokenOnlyText : chunkText);
+
   let converted: PcmWavConversionResult;
   let medianF0Hz = 0;
 
   if (useDirectApi) {
     const refId = referenceAudio ? await uploadReferenceDirect(baseUrl, referenceAudio) : undefined;
-    const directResult = await generateChunkDirect(baseUrl, synthCtx, refId, chunkText, nextSeed);
-    converted = await convertRemoteAudioToPcm24Wav(directResult.audioBytes);
-    medianF0Hz = directResult.medianF0Hz;
+    const subResults: PcmWavConversionResult[] = [];
+    const subF0s: number[] = [];
+    for (let subIdx = 0; subIdx < subSegments.length; subIdx += 1) {
+      const subSeed = nextSeed > 0 ? nextSeed + subIdx : 0;
+      const subCtx: ChunkSynthContext = {
+        ...synthCtx,
+        vocalizations: subIdx === 0 ? synthCtx.vocalizations : [],
+        trailingVocalizations: subIdx === subSegments.length - 1 ? synthCtx.trailingVocalizations : []
+      };
+      const directResult = await generateChunkDirect(baseUrl, subCtx, refId, subSegments[subIdx].text, subSeed);
+      subResults.push(await convertRemoteAudioToPcm24Wav(directResult.audioBytes));
+      if (directResult.medianF0Hz > 0) subF0s.push(directResult.medianF0Hz);
+    }
+    if (subResults.length === 1 && parsedInline.leadingPauseMs === 0 && subSegments[0].pauseAfterMs === 0) {
+      converted = subResults[0];
+      medianF0Hz = subF0s[0] ?? 0;
+    } else {
+      const stitchedWav = concatPcmWavBuffersWithPauses(
+        subResults.map((item) => item.wav),
+        subSegments.map((item) => item.pauseAfterMs),
+        parsedInline.leadingPauseMs
+      );
+      converted = { ...subResults[0], wav: stitchedWav };
+      medianF0Hz = subF0s.length > 0 ? subF0s.reduce((a, b) => a + b, 0) / subF0s.length : 0;
+    }
   } else {
     const uploadedPath = referenceAudio ? await uploadReferenceAudioGradio(baseUrl, referenceAudio, hfToken) : undefined;
-    const submission = await submitVoxCPM2Generation(
-      baseUrl,
-      synthCtx,
-      uploadedPath,
-      chunkText,
-      isLocal,
-      nextSeed,
-      hfToken
-    );
-    const remoteAudioUrl = await fetchVoxCPM2Result(
-      baseUrl,
-      submission.eventId,
-      jobId,
-      chunkIndex,
-      manifest.chunks.length,
-      hfToken
-    );
-    const audio = await downloadRemoteAudio(remoteAudioUrl, hfToken);
-    converted = await convertRemoteAudioToPcm24Wav(audio);
+    const subResults: PcmWavConversionResult[] = [];
+    for (let subIdx = 0; subIdx < subSegments.length; subIdx += 1) {
+      const subSeed = nextSeed > 0 ? nextSeed + subIdx : 0;
+      const subCtx: ChunkSynthContext = {
+        ...synthCtx,
+        vocalizations: subIdx === 0 ? synthCtx.vocalizations : [],
+        trailingVocalizations: subIdx === subSegments.length - 1 ? synthCtx.trailingVocalizations : []
+      };
+      const submission = await submitVoxCPM2Generation(
+        baseUrl,
+        subCtx,
+        uploadedPath,
+        subSegments[subIdx].text,
+        isLocal,
+        subSeed,
+        hfToken
+      );
+      const remoteAudioUrl = await fetchVoxCPM2Result(
+        baseUrl,
+        submission.eventId,
+        jobId,
+        chunkIndex,
+        manifest.chunks.length,
+        hfToken
+      );
+      const audio = await downloadRemoteAudio(remoteAudioUrl, hfToken);
+      subResults.push(await convertRemoteAudioToPcm24Wav(audio));
+    }
+    if (subResults.length === 1 && parsedInline.leadingPauseMs === 0 && subSegments[0].pauseAfterMs === 0) {
+      converted = subResults[0];
+    } else {
+      const stitchedWav = concatPcmWavBuffersWithPauses(
+        subResults.map((item) => item.wav),
+        subSegments.map((item) => item.pauseAfterMs),
+        parsedInline.leadingPauseMs
+      );
+      converted = { ...subResults[0], wav: stitchedWav };
+    }
   }
 
   const newTakeFile = buildChunkTakeFilename(chunkIndex, nextTakeId);
@@ -1440,7 +1818,7 @@ export async function regenerateSingleJobChunk(
   await fs.writeFile(tmpChunkPath, converted.wav);
   await fs.rename(tmpChunkPath, targetWavPath);
 
-  const stats = takeStats(chunkText, converted.wav, medianF0Hz);
+  const stats = takeStats(spokenTextForStats, converted.wav, medianF0Hz);
   const newTakeEntry: ChunkTakeEntry = {
     id: nextTakeId,
     file: newTakeFile,
@@ -1468,7 +1846,9 @@ export async function regenerateSingleJobChunk(
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "delights-remerge-"));
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
-    const masterPath = safeJoin(outputsDir, manifest.audioFile);
+    const projectDir = findProjectDirSync(jobId);
+    if (!projectDir) throw new Error("Project folder not found for job.");
+    const masterPath = safePathInside(projectDir, manifest.audioFile);
     const mastered = await masterAndMergeChunks(
       allChunkPaths,
       manifest.chunks,
@@ -1534,7 +1914,9 @@ export async function switchJobChunkTake(
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "delights-switch-"));
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
-    const masterPath = safeJoin(outputsDir, manifest.audioFile);
+    const projectDir = findProjectDirSync(jobId);
+    if (!projectDir) throw new Error("Project folder not found for job.");
+    const masterPath = safePathInside(projectDir, manifest.audioFile);
     const mastered = await masterAndMergeChunks(
       allChunkPaths,
       manifest.chunks,
@@ -1590,7 +1972,9 @@ export async function updateJobChunkSpeed(
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "delights-speed-"));
   try {
     const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
-    const masterPath = safeJoin(outputsDir, manifest.audioFile);
+    const projectDir = findProjectDirSync(jobId);
+    if (!projectDir) throw new Error("Project folder not found for job.");
+    const masterPath = safePathInside(projectDir, manifest.audioFile);
     const mastered = await masterAndMergeChunks(
       allChunkPaths,
       manifest.chunks,
@@ -1632,3 +2016,64 @@ export const voxcpm2Provider: TTSProvider = {
     }
   }
 };
+
+export async function updateJobChunkPause(
+  jobId: string,
+  chunkIndex: number,
+  pauseAfterMs: number | null
+): Promise<{ manifest: JobChunkManifest; updatedChunk: SavedChunkEntry }> {
+  const manifest = await readJobChunkManifest(jobId);
+  if (!manifest || !manifest.chunks[chunkIndex]) {
+    throw new RemoteProviderError("Chunk manifest missing", {
+      publicMessage: "Saved segment data was not found for this job."
+    });
+  }
+
+  const target = manifest.chunks[chunkIndex];
+  const nextPause =
+    typeof pauseAfterMs === "number" && Number.isFinite(pauseAfterMs) && pauseAfterMs > 0
+      ? Math.round(Math.min(5000, Math.max(100, pauseAfterMs)))
+      : undefined;
+
+  manifest.chunks[chunkIndex] = {
+    ...target,
+    pauseAfterMs: nextPause
+  };
+
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "delights-pause-"));
+  try {
+    const allChunkPaths = manifest.chunks.map((entry) => resolveJobChunkWavPath(jobId, entry.file));
+    const projectDir = findProjectDirSync(jobId);
+    if (!projectDir) throw new Error("Project folder not found for job.");
+    const masterPath = safePathInside(projectDir, manifest.audioFile);
+    const mastered = await masterAndMergeChunks(
+      allChunkPaths,
+      manifest.chunks,
+      masterPath,
+      jobId,
+      workDir,
+      manifest.loudnessTarget ?? "raw"
+    );
+    for (let i = 0; i < manifest.chunks.length; i += 1) {
+      manifest.chunks[i].masteredSeconds = Number(
+        (mastered.masteredDurations[i] ?? manifest.chunks[i].seconds).toFixed(3)
+      );
+      manifest.chunks[i].actualPauseAfterMs = mastered.interChunkPauses[i] ?? 0;
+    }
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true });
+  }
+
+  manifest.updatedAt = new Date().toISOString();
+  await writeJobChunkManifest(manifest);
+  await appendGenerationLog("chunk_pause_updated", {
+    jobId,
+    chunk: chunkIndex + 1,
+    pauseAfterMs: nextPause ?? 0
+  });
+
+  return {
+    manifest,
+    updatedChunk: manifest.chunks[chunkIndex]
+  };
+}
