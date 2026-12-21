@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Eye, FileText, Languages, RefreshCcw } from "lucide-react";
+import { BookOpen, CheckCircle2, Eye, FileText, Languages, RefreshCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { BurmeseNormalizationChange, BurmeseNormalizationResult } from "@/lib/types";
 
@@ -10,6 +10,7 @@ interface Props {
   approved: boolean;
   onRefresh: () => void;
   onApprove: () => void;
+  onOpenLexicon?: () => void;
 }
 
 function escapeRegExp(value: string) {
@@ -60,7 +61,7 @@ function buildHighlightedSegments(text: string, changes: BurmeseNormalizationCha
   return segments.length > 0 ? segments : [{ text }];
 }
 
-export function NormalizationApprovalPanel({ result, loading, approved, onRefresh, onApprove }: Props) {
+export function NormalizationApprovalPanel({ result, loading, approved, onRefresh, onApprove, onOpenLexicon }: Props) {
   const [plainMode, setPlainMode] = useState(false);
 
   const highlightedSegments = useMemo(() => {
@@ -93,7 +94,16 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenLexicon && (
+            <button
+              type="button"
+              onClick={onOpenLexicon}
+              className="studio-soft-chip-bg inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60 sm:text-sm"
+            >
+              <BookOpen size={14} className="text-studio-accent" /> Lexicon
+            </button>
+          )}
           {result && result.changes.length > 0 && (
             <button
               type="button"

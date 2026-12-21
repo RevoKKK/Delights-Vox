@@ -15,7 +15,7 @@ $WinFormsDll = Join-Path $WebViewDir "Microsoft.Web.WebView2.WinForms.dll"
 $LoaderDll   = Join-Path $WebViewDir "WebView2Loader.dll"
 
 # 1. Read app version from package.json so .exe version always matches app version
-$appVersion = "1.0.2"
+$appVersion = "1.0.4"
 if (Test-Path $PkgJsonPath) {
     $pkg = Get-Content -Raw -Path $PkgJsonPath | ConvertFrom-Json
     if ($pkg.version) {

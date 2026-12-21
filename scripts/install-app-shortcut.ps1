@@ -18,7 +18,7 @@ public static class ShellIconRefresh {
 } catch {}
 
 $AppName        = "Delights Vox"
-$AppVersion     = "v1.0.2"
+$AppVersion     = "v1.0.4"
 $ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot       = Split-Path -Parent $ScriptDir
 $AssetsIconsDir = Join-Path $RepoRoot "public\assets\icons"

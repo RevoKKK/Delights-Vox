@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.2-818CF8?style=for-the-badge" alt="Version v1.0.2" />
+    <img src="https://img.shields.io/badge/Version-v1.0.4-818CF8?style=for-the-badge" alt="Version v1.0.4" />
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0F172A?style=for-the-badge" alt="Windows, macOS, Linux" />
     <img src="https://img.shields.io/badge/Engine-VoxCPM2-4F46E5?style=for-the-badge" alt="VoxCPM2" />
     <img src="https://img.shields.io/badge/Stack-Next.js%20%2B%20Python%20%2B%20C%23%20WebView2-1E293B?style=for-the-badge" alt="Tech Stack" />

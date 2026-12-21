@@ -85,6 +85,15 @@ checkpoints/
 venv/
 .venv/
 env/
-*.egg-info/data/webview2-profile/
+*.egg-info/
+data/webview2-profile/
 data/window-state.ini
 data/webview2-profile/
+
+# Local user studio data & desktop shortcuts
+data/
+*.lnk
+
+# Python bytecode across all subdirectories
+__pycache__/
+*.py[cod]

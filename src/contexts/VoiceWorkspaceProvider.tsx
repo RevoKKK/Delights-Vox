@@ -168,6 +168,7 @@ interface VoiceWorkspaceContextValue {
   generateAudio: () => Promise<void>;
   handleCancelGeneration: () => Promise<void>;
   consumePendingScriptDraft: () => Promise<void>;
+  lastJobId: string | null;
   loadProjectFromHistory: (jobId: string) => Promise<boolean>;
   syncDeletedProject: (jobId: string) => void;
   syncRenamedProject: (jobId: string, nextTitle: string, nextAudioFile?: string) => void;
@@ -196,6 +197,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
   const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTarget>("youtube");
   const [status, setStatus] = useState<StudioStatus>("idle");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [lastJobId, setLastJobId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<{ completed: number; total: number; message: string } | undefined>();
@@ -529,6 +531,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
         const response = await fetch(`/api/history/${encodeURIComponent(jobId)}`, { cache: "no-store" });
         if (!response.ok) return false;
         const job = (await response.json()) as PolledJob;
+        setLastJobId(jobId);
 
         const latestProfiles = profilesLoaded ? profiles : await loadProfiles();
 
@@ -702,6 +705,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     setStatus("saving");
     setError("");
     setAudioResult(undefined);
+    setLastJobId(null);
     setProgress(undefined);
 
     try {
@@ -740,6 +744,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
 
       setStatus("generating");
       setActiveJobId(data.jobId as string);
+      setLastJobId(data.jobId as string);
       setCancelling(false);
       try {
         await pollJobUntilDone(data.jobId as string);
@@ -870,6 +875,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     error,
     progress,
     audioResult,
+    lastJobId,
     referenceAudio,
     referenceAudioError,
     referenceText,

@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Loader2, Radio, Square, XCircle } from "lucide-react";
+import { CheckCircle2, Layers, Loader2, Radio, Square, XCircle } from "lucide-react";
 
 export type StudioStatus = "idle" | "saving" | "generating" | "completed" | "failed";
 
@@ -12,6 +12,7 @@ interface StatusPanelProps {
   progressMessage?: string;
   onCancel?: () => void;
   cancelling?: boolean;
+  onOpenChunks?: () => void;
 }
 
 const labels: Record<StudioStatus, string> = {
@@ -22,7 +23,7 @@ const labels: Record<StudioStatus, string> = {
   failed: "Failed"
 };
 
-export function StatusPanel({ status, error, completedChunks, totalChunks, progressMessage, onCancel, cancelling }: StatusPanelProps) {
+export function StatusPanel({ status, error, completedChunks, totalChunks, progressMessage, onCancel, cancelling, onOpenChunks }: StatusPanelProps) {
   const Icon =
     status === "completed" ? CheckCircle2 : status === "failed" ? XCircle : status === "idle" ? Radio : Loader2;
   const total = totalChunks ?? 0;
@@ -62,6 +63,21 @@ export function StatusPanel({ status, error, completedChunks, totalChunks, progr
       </p>
       {showProgress && (
         <ChunkProgress completed={completed} total={total} percent={percent} failed={status === "failed"} />
+      )}
+      {status === "failed" && completed > 0 && onOpenChunks && (
+        <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-studio-border/60 pt-3">
+          <span className="text-[11px] text-studio-muted">
+            {completed} completed segment{completed === 1 ? "" : "s"} saved and ready to inspect.
+          </span>
+          <button
+            type="button"
+            onClick={onOpenChunks}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-studio-accent/45 bg-studio-accent/12 px-3 py-1.5 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+          >
+            <Layers size={13} />
+            View Chunks ({completed})
+          </button>
+        </div>
       )}
       {status === "generating" && onCancel && (
         <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-studio-border/60 pt-3">

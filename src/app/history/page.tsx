@@ -22,6 +22,8 @@ interface HistoryJob {
   status: string;
   completedChunks?: number;
   totalChunks?: number;
+  hasChunks?: boolean;
+  chunkCount?: number;
   progressMessage?: string;
   review?: ListeningReview;
 }

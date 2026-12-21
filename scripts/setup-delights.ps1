@@ -1,6 +1,7 @@
-﻿param(
+param(
     [switch]$ForceCpu,
-    [switch]$RecreateVenv
+    [switch]$RecreateVenv,
+    [switch]$RebuildUi
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,6 +12,7 @@ $ServerDir = Join-Path $RepoRoot "local-server"
 $VenvDir   = Join-Path $ServerDir ".voxcpm-venv"
 $ReqFile   = Join-Path $ServerDir "requirements.txt"
 $EnvLocal  = Join-Path $RepoRoot ".env.local"
+$StaticOut = Join-Path $RepoRoot "out\index.html"
 
 function Write-Step($Title) {
     Write-Host ""
@@ -20,9 +22,9 @@ function Write-Step($Title) {
 }
 
 function Write-Ok($Msg)   { Write-Host "  [OK] $Msg" -ForegroundColor Green }
-function Write-Warn($Msg) { Write-Host "  [WARN] $Msg" -ForegroundColor Yellow }
-function Write-Info($Msg) { Write-Host "  [INFO] $Msg" -ForegroundColor Gray }
-function Write-Err($Msg)  { Write-Host "  [ERROR] $Msg" -ForegroundColor Red }
+function Write-Info($Msg) { Write-Host "  [..] $Msg" -ForegroundColor Gray }
+function Write-Warn($Msg) { Write-Host "  [!!] $Msg" -ForegroundColor Yellow }
+function Write-Err($Msg)  { Write-Host "  [XX] $Msg" -ForegroundColor Red }
 
 function Refresh-SessionPath {
     $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
@@ -30,56 +32,42 @@ function Refresh-SessionPath {
     $env:Path    = "$machinePath;$userPath"
 }
 
-function Get-NodeMajorVersion {
-    try {
-        $ver = (& node -v 2>$null).Trim()
-        if ($ver -match "^v(\d+)\.") {
-            return [int]$Matches[1]
-        }
-    } catch {
-        return 0
-    }
-    return 0
-}
-
-function Find-CompatiblePython {
-    # VoxCPM2 / PyTorch stack requires Python 3.10, 3.11, or 3.12 (3.13+ is not supported).
+function Find-SupportedPython {
+    # 1. Windows py launcher (prefer 3.12 -> 3.11 -> 3.10)
     $pyLauncher = Get-Command "py" -ErrorAction SilentlyContinue
     if ($pyLauncher) {
         foreach ($minor in @("3.12", "3.11", "3.10")) {
             try {
-                $out = & py "-$minor" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}|{sys.executable}')" 2>$null
-                if ($LASTEXITCODE -eq 0 -and $out) {
-                    $parts = $out.Trim().Split("|")
-                    if ($parts.Count -eq 2 -and (Test-Path $parts[1])) {
-                        return @{ Version = $parts[0]; Executable = $parts[1] }
+                $exe = (& $pyLauncher.Source "-$minor" -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
+                if ($LASTEXITCODE -eq 0 -and $exe -and (Test-Path $exe.Trim())) {
+                    $ver = (& $exe.Trim() -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null | Select-Object -First 1)
+                    if ($LASTEXITCODE -eq 0 -and $ver -match "^3\.(10|11|12)\.") {
+                        return @{ Version = $ver.Trim(); Executable = $exe.Trim() }
                     }
                 }
             } catch {}
         }
     }
 
-    $candidates = @()
-    foreach ($cmdName in @("python3.12", "python3.11", "python3.10", "python", "python3")) {
-        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
-        if ($cmd -and $cmd.Source) { $candidates += $cmd.Source }
-    }
-    foreach ($dir in @(
+    # 2. Direct candidate paths + PATH python
+    $candidates = @(
         "$env:LocalAppData\Programs\Python\Python312\python.exe",
         "$env:LocalAppData\Programs\Python\Python311\python.exe",
         "$env:LocalAppData\Programs\Python\Python310\python.exe",
         "$env:ProgramFiles\Python312\python.exe",
         "$env:ProgramFiles\Python311\python.exe",
         "$env:ProgramFiles\Python310\python.exe"
-    )) {
-        if (Test-Path $dir) { $candidates += $dir }
-    }
+    )
+    $pathPy = Get-Command "python" -ErrorAction SilentlyContinue
+    if ($pathPy) { $candidates += $pathPy.Source }
 
     foreach ($exe in ($candidates | Select-Object -Unique)) {
+        if (-not $exe -or -not (Test-Path $exe)) { continue }
+        if ($exe -like "*WindowsApps*") { continue }
         try {
-            $out = & $exe -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out -match "^3\.(10|11|12)\.") {
-                return @{ Version = $out.Trim(); Executable = $exe }
+            $ver = (& $exe -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $ver -match "^3\.(10|11|12)\.") {
+                return @{ Version = $ver.Trim(); Executable = $exe }
             }
         } catch {}
     }
@@ -87,28 +75,50 @@ function Find-CompatiblePython {
     return $null
 }
 
-function Detect-NvidiaCuda {
-    $nvidiaSmi = $null
+function Find-NvidiaSmi {
     $cmd = Get-Command "nvidia-smi" -ErrorAction SilentlyContinue
-    if ($cmd) {
-        $nvidiaSmi = $cmd.Source
-    } else {
-        foreach ($fallback in @(
-            "$env:WINDIR\System32\nvidia-smi.exe",
-            "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
-        )) {
-            if (Test-Path $fallback) { $nvidiaSmi = $fallback; break }
-        }
+    if ($cmd -and (Test-Path $cmd.Source)) { return $cmd.Source }
+
+    foreach ($p in @(
+        "$env:WINDIR\System32\nvidia-smi.exe",
+        "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+    )) {
+        if (Test-Path $p) { return $p }
     }
 
+    try {
+        $ds = Get-ChildItem "$env:WINDIR\System32\DriverStore\FileRepository" -Filter "nvidia-smi.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($ds -and (Test-Path $ds.FullName)) { return $ds.FullName }
+    } catch {}
+
+    return $null
+}
+
+function Detect-NvidiaCuda {
+    $nvidiaSmi = Find-NvidiaSmi
+    $wmiNvidia = $null
+    try {
+        $wmiNvidia = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "NVIDIA" } | Select-Object -First 1
+    } catch {}
+
     if (-not $nvidiaSmi) {
-        return @{ HasGpu = $false; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
+        return @{
+            HasGpu        = $false
+            HasNvidiaHw   = [bool]$wmiNvidia
+            GpuName       = if ($wmiNvidia) { [string]$wmiNvidia.Name } else { "" }
+            DriverVersion = ""
+            VramMb        = 0
+            CudaMajor     = 0
+            CudaMinor     = 0
+            CudaText      = ""
+        }
     }
 
     try {
         $banner = (& $nvidiaSmi 2>$null) -join "`n"
         if ($LASTEXITCODE -ne 0 -or -not $banner) {
-            return @{ HasGpu = $false; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
+            return @{ HasGpu = $false; HasNvidiaHw = [bool]$wmiNvidia; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
         }
 
         $cudaMajor = 0
@@ -121,18 +131,30 @@ function Detect-NvidiaCuda {
         }
 
         $gpuLine = (& $nvidiaSmi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-        $gpuName = "NVIDIA GPU"
+        $gpuName = if ($wmiNvidia) { [string]$wmiNvidia.Name } else { "NVIDIA GPU" }
         $driver  = ""
         $vramMb  = 0
         if ($gpuLine) {
             $cols = $gpuLine.Split(",")
-            if ($cols.Count -ge 1) { $gpuName = $cols[0].Trim() }
+            if ($cols.Count -ge 1 -and $cols[0].Trim()) { $gpuName = $cols[0].Trim() }
             if ($cols.Count -ge 2) { $driver  = $cols[1].Trim() }
             if ($cols.Count -ge 3) { [void][int]::TryParse($cols[2].Trim(), [ref]$vramMb) }
         }
 
+        # Fallback: if nvidia-smi banner did not print CUDA Version, infer max CUDA from NVIDIA driver major version
+        if ($cudaMajor -eq 0 -and $driver -match "^(\d+)") {
+            $drvMajor = [int]$Matches[1]
+            if     ($drvMajor -ge 570) { $cudaMajor = 12; $cudaMinor = 8 }
+            elseif ($drvMajor -ge 560) { $cudaMajor = 12; $cudaMinor = 6 }
+            elseif ($drvMajor -ge 550) { $cudaMajor = 12; $cudaMinor = 4 }
+            elseif ($drvMajor -ge 530) { $cudaMajor = 12; $cudaMinor = 1 }
+            elseif ($drvMajor -ge 520) { $cudaMajor = 11; $cudaMinor = 8 }
+            if ($cudaMajor -gt 0) { $cudaText = "$cudaMajor.$cudaMinor (from driver $driver)" }
+        }
+
         return @{
             HasGpu        = $true
+            HasNvidiaHw   = $true
             GpuName       = $gpuName
             DriverVersion = $driver
             VramMb        = $vramMb
@@ -141,114 +163,95 @@ function Detect-NvidiaCuda {
             CudaText      = $cudaText
         }
     } catch {
-        return @{ HasGpu = $false; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
+        return @{ HasGpu = $false; HasNvidiaHw = [bool]$wmiNvidia; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
     }
 }
 
-function Select-PyTorchWheel($GpuInfo, [bool]$CpuOnly) {
+function Select-PyTorchPlans($GpuInfo, [bool]$CpuOnly) {
+    $cpuPlan = @{ Tag = "cpu"; Label = "CPU-only"; IndexUrl = "https://download.pytorch.org/whl/cpu"; Device = "cpu" }
     if ($CpuOnly -or -not $GpuInfo.HasGpu) {
-        return @{ Tag = "cpu"; Label = "CPU-only"; IndexUrl = "https://download.pytorch.org/whl/cpu"; Device = "cpu" }
+        return @($cpuPlan)
+    }
+
+    $allCuda = @{
+        "cu128" = @{ Tag = "cu128"; Label = "CUDA 12.8"; IndexUrl = "https://download.pytorch.org/whl/cu128"; Device = "cuda" }
+        "cu126" = @{ Tag = "cu126"; Label = "CUDA 12.6"; IndexUrl = "https://download.pytorch.org/whl/cu126"; Device = "cuda" }
+        "cu124" = @{ Tag = "cu124"; Label = "CUDA 12.4"; IndexUrl = "https://download.pytorch.org/whl/cu124"; Device = "cuda" }
+        "cu121" = @{ Tag = "cu121"; Label = "CUDA 12.1"; IndexUrl = "https://download.pytorch.org/whl/cu121"; Device = "cuda" }
+        "cu118" = @{ Tag = "cu118"; Label = "CUDA 11.8"; IndexUrl = "https://download.pytorch.org/whl/cu118"; Device = "cuda" }
     }
 
     $cudaNum = ($GpuInfo.CudaMajor * 100) + $GpuInfo.CudaMinor
-    if ($cudaNum -ge 1208) {
-        return @{ Tag = "cu128"; Label = "CUDA 12.8"; IndexUrl = "https://download.pytorch.org/whl/cu128"; Device = "cuda" }
+    $isBlackwell = ($GpuInfo.GpuName -match "RTX\s*50\d\d|RTX PRO \d+000 Blackwell|B[12]00")
+
+    if ($isBlackwell -or $cudaNum -ge 1208) {
+        return @($allCuda["cu128"], $allCuda["cu126"], $allCuda["cu124"])
     }
     if ($cudaNum -ge 1206) {
-        return @{ Tag = "cu126"; Label = "CUDA 12.6"; IndexUrl = "https://download.pytorch.org/whl/cu126"; Device = "cuda" }
+        return @($allCuda["cu126"], $allCuda["cu124"], $allCuda["cu121"])
     }
     if ($cudaNum -ge 1204) {
-        return @{ Tag = "cu124"; Label = "CUDA 12.4"; IndexUrl = "https://download.pytorch.org/whl/cu124"; Device = "cuda" }
+        return @($allCuda["cu124"], $allCuda["cu121"], $allCuda["cu118"])
     }
     if ($cudaNum -ge 1201) {
-        return @{ Tag = "cu121"; Label = "CUDA 12.1"; IndexUrl = "https://download.pytorch.org/whl/cu121"; Device = "cuda" }
+        return @($allCuda["cu121"], $allCuda["cu118"])
     }
     if ($cudaNum -ge 1108) {
-        return @{ Tag = "cu118"; Label = "CUDA 11.8"; IndexUrl = "https://download.pytorch.org/whl/cu118"; Device = "cuda" }
+        return @($allCuda["cu118"])
     }
 
-    Write-Warn "NVIDIA GPU detected, but Driver CUDA ($($GpuInfo.CudaText)) is older than 11.8. Update your NVIDIA driver for GPU acceleration."
-    return @{ Tag = "cpu"; Label = "CPU-only (driver too old)"; IndexUrl = "https://download.pytorch.org/whl/cpu"; Device = "cpu" }
+    Write-Warn "NVIDIA GPU detected, but Driver CUDA ($($GpuInfo.CudaText)) is older than 11.8. Please update your NVIDIA driver for GPU acceleration."
+    return @($cpuPlan)
 }
 
 function Try-WingetInstall($PackageId, $DisplayName) {
     $winget = Get-Command "winget" -ErrorAction SilentlyContinue
-    if (-not $winget) {
-        return $false
-    }
-    $answer = Read-Host "  Install $DisplayName automatically via winget now? [Y/n]"
-    if ($answer -and $answer.Trim().ToLower() -ne "y" -and $answer.Trim().ToLower() -ne "yes") {
-        return $false
-    }
-    Write-Info "Running winget install $PackageId..."
-    & winget install -e --id $PackageId --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) {
-        return $false
-    }
+    if (-not $winget) { return $false }
+    Write-Info "Installing $DisplayName automatically via winget..."
+    & $winget.Source install --id $PackageId -e --accept-source-agreements --accept-package-agreements
     Refresh-SessionPath
-    return $true
+    return ($LASTEXITCODE -eq 0)
 }
 
-Write-Host ""
-Write-Host "  Delights Vox - Smart Local Setup" -ForegroundColor Green
-Write-Host "  Repository: $RepoRoot" -ForegroundColor DarkGray
-
 # ------------------------------------------------------------------
-# 1. Check Node.js (v20+)
+# 1. Check Python 3.10 - 3.12
 # ------------------------------------------------------------------
-Write-Step "1/5 Checking Node.js (v20+)"
-$nodeMajor = Get-NodeMajorVersion
-if ($nodeMajor -lt 20) {
-    if ($nodeMajor -gt 0) {
-        Write-Warn "Found Node.js v$nodeMajor, but v20+ LTS is required."
-    } else {
-        Write-Warn "Node.js not found."
-    }
-    $installed = Try-WingetInstall "OpenJS.NodeJS.LTS" "Node.js LTS"
-    $nodeMajor = Get-NodeMajorVersion
-    if (-not $installed -or $nodeMajor -lt 20) {
-        Write-Err "Node.js v20+ is required. Download from https://nodejs.org/ and re-run Delights-Vox.exe --setup."
-        exit 1
-    }
-}
-Write-Ok "Node.js $((& node -v).Trim()) / npm $((& npm -v).Trim())"
-
-# ------------------------------------------------------------------
-# 2. Check Python (3.10 - 3.12)
-# ------------------------------------------------------------------
-Write-Step "2/5 Checking Python (3.10 - 3.12)"
-$pyInfo = Find-CompatiblePython
+Write-Step "1/4 Checking Python 3.10 - 3.12"
+$pyInfo = Find-SupportedPython
 if (-not $pyInfo) {
-    Write-Warn "No compatible Python 3.10 - 3.12 found (Python 3.13+ is not supported by VoxCPM2)."
-    $installed = Try-WingetInstall "Python.Python.3.12" "Python 3.12"
-    $pyInfo = Find-CompatiblePython
-    if (-not $installed -or -not $pyInfo) {
-        Write-Err "Python 3.10 - 3.12 is required. Install Python 3.12 from https://www.python.org/downloads/ (check 'Add python.exe to PATH') and re-run Delights-Vox.exe --setup."
-        exit 1
-    }
+    Write-Warn "Python 3.10 - 3.12 not found. Attempting automatic installation of Python 3.12..."
+    [void](Try-WingetInstall "Python.Python.3.12" "Python 3.12")
+    $pyInfo = Find-SupportedPython
 }
-Write-Ok "Python $($pyInfo.Version) ($($pyInfo.Executable))"
+if (-not $pyInfo) {
+    Write-Err "Python 3.10 - 3.12 is required (Python 3.13+ is not supported by VoxCPM2)."
+    Write-Info "Download Python 3.12 from https://www.python.org/downloads/ and re-run Delights-Vox.exe --setup."
+    exit 1
+}
+Write-Ok "Python $($pyInfo.Version) found at $($pyInfo.Executable)"
 
 # ------------------------------------------------------------------
-# 3. Detect NVIDIA GPU & CUDA Version
+# 2. Detect PC Hardware (NVIDIA GPU & CUDA Compatibility)
 # ------------------------------------------------------------------
-Write-Step "3/5 Detecting GPU & CUDA Compatibility"
+Write-Step "2/4 Detecting PC GPU & Compatible PyTorch Build"
 $gpu = Detect-NvidiaCuda
 if ($gpu.HasGpu) {
     $vramGb = if ($gpu.VramMb -gt 0) { "$([math]::Round($gpu.VramMb / 1024, 1)) GB VRAM" } else { "VRAM unknown" }
-    Write-Ok "GPU: $($gpu.GpuName) ($vramGb)"
+    Write-Ok "NVIDIA GPU detected: $($gpu.GpuName) ($vramGb)"
     Write-Info "Driver: $($gpu.DriverVersion) | Max Supported CUDA: $($gpu.CudaText)"
+} elseif ($gpu.HasNvidiaHw) {
+    Write-Warn "NVIDIA hardware detected ($($gpu.GpuName)), but nvidia-smi is unavailable. Install/update your NVIDIA driver for GPU speed; falling back to CPU for now."
 } else {
-    Write-Warn "No NVIDIA GPU detected (nvidia-smi unavailable). Falling back to CPU mode."
+    Write-Info "No NVIDIA GPU detected. Using CPU PyTorch build."
 }
 
-$torchPlan = Select-PyTorchWheel $gpu ([bool]$ForceCpu)
-Write-Ok "Selected PyTorch build: $($torchPlan.Label) ($($torchPlan.IndexUrl))"
+$torchPlans = @(Select-PyTorchPlans $gpu ([bool]$ForceCpu))
+Write-Ok "Primary PyTorch target: $($torchPlans[0].Label) ($($torchPlans[0].IndexUrl))"
 
 # ------------------------------------------------------------------
-# 4. Create / Update Python Virtual Environment & Install VoxCPM2
+# 3. Create / Update Python venv & Install Locked PyTorch + VoxCPM2
 # ------------------------------------------------------------------
-Write-Step "4/5 Setting Up Local VoxCPM2 Python Environment"
+Write-Step "3/4 Setting Up Local VoxCPM2 Python Environment"
 $venvPython = Join-Path $VenvDir "Scripts\python.exe"
 
 if ($RecreateVenv -and (Test-Path $VenvDir)) {
@@ -265,7 +268,7 @@ if (Test-Path $venvPython) {
 }
 
 if (-not (Test-Path $venvPython)) {
-    Write-Info "Creating virtual environment at $VenvDir..."
+    Write-Info "Creating Python virtual environment at $VenvDir..."
     & $pyInfo.Executable -m venv $VenvDir
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) {
         Write-Err "Failed to create Python virtual environment."
@@ -281,94 +284,117 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-Write-Info "Installing PyTorch ($($torchPlan.Label))..."
-& $venvPython -m pip install --upgrade torch torchaudio --index-url $torchPlan.IndexUrl
-if ($LASTEXITCODE -ne 0 -and $torchPlan.Tag -in @("cu128", "cu126")) {
-    Write-Warn "$($torchPlan.Tag) wheel install failed; retrying with cu124..."
-    $torchPlan = @{ Tag = "cu124"; Label = "CUDA 12.4 (fallback)"; IndexUrl = "https://download.pytorch.org/whl/cu124"; Device = "cuda" }
-    & $venvPython -m pip install --upgrade torch torchaudio --index-url $torchPlan.IndexUrl
+# Install PyTorch from matching CUDA (or CPU) wheel index with automatic fallback
+$activePlan = $null
+foreach ($plan in $torchPlans) {
+    Write-Info "Installing PyTorch + torchaudio ($($plan.Label) from $($plan.IndexUrl))..."
+    & $venvPython -m pip install --upgrade --force-reinstall torch torchaudio --index-url $plan.IndexUrl
+    if ($LASTEXITCODE -eq 0) {
+        $activePlan = $plan
+        break
+    }
+    Write-Warn "Install failed for $($plan.Label); trying next compatible wheel..."
 }
-if ($LASTEXITCODE -ne 0) {
-    Write-Err "Failed to install PyTorch from $($torchPlan.IndexUrl)."
+if (-not $activePlan) {
+    Write-Err "Failed to install PyTorch from all candidate indices."
     exit 1
 }
+Write-Ok "PyTorch installed using $($activePlan.Label)."
 
-Write-Info "Installing local-server requirements (keeping CUDA PyTorch build)..."
-& $venvPython -m pip install -r $ReqFile --extra-index-url $torchPlan.IndexUrl
-if ($LASTEXITCODE -ne 0) {
-    Write-Err "Failed to install local-server/requirements.txt."
-    exit 1
+# Lock exact installed torch/torchaudio versions in a constraints file so requirements.txt NEVER overwrites CUDA torch with CPU PyPI torch
+$constraintsFile = Join-Path $env:TEMP "delights-vox-torch-constraints-$PID.txt"
+try {
+    $lockLines = & $venvPython -c "import torch, torchaudio; print(f'torch=={torch.__version__}'); print(f'torchaudio=={torchaudio.__version__}')"
+    if ($LASTEXITCODE -eq 0 -and $lockLines) {
+        Set-Content -Path $constraintsFile -Value ($lockLines -join "`r`n") -Encoding ASCII
+        Write-Info "Installing local-server/requirements.txt (locking $($activePlan.Label) PyTorch build)..."
+        & $venvPython -m pip install -r $ReqFile -c $constraintsFile --extra-index-url $activePlan.IndexUrl
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Constrained install hit a version mismatch; retrying requirements without strict lock and restoring CUDA wheel after..."
+            & $venvPython -m pip install -r $ReqFile --extra-index-url $activePlan.IndexUrl
+        }
+    } else {
+        & $venvPython -m pip install -r $ReqFile --extra-index-url $activePlan.IndexUrl
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Failed to install local-server/requirements.txt."
+        exit 1
+    }
+} finally {
+    if (Test-Path $constraintsFile) { Remove-Item $constraintsFile -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Info "Verifying PyTorch & VoxCPM2 imports..."
+Write-Info "Verifying PyTorch, CUDA, SciPy & VoxCPM2 imports..."
 $verifyScript = @"
-import torch, voxcpm
+import torch, torchaudio, voxcpm, fastapi, uvicorn, soundfile, numpy, scipy
 cuda_ok = torch.cuda.is_available()
 gpu_name = torch.cuda.get_device_name(0) if cuda_ok else "none"
-print(f"torch={torch.__version__} | cuda_available={cuda_ok} | cuda_build={torch.version.cuda} | gpu={gpu_name}")
+print(f"torch={torch.__version__} | cuda_build={torch.version.cuda} | cuda_available={cuda_ok} | gpu={gpu_name} | scipy={scipy.__version__}")
 "@
 $verifyOut = & $venvPython -c $verifyScript
 if ($LASTEXITCODE -ne 0) {
-    Write-Err "Python verification failed."
+    Write-Err "Python dependency verification failed."
     exit 1
 }
 Write-Ok $verifyOut
 
-if ($torchPlan.Device -eq "cuda" -and $verifyOut -match "cuda_available=False") {
-    Write-Warn "PyTorch was replaced by a CPU wheel during dependency resolution. Restoring CUDA wheel..."
-    & $venvPython -m pip install --force-reinstall --no-deps torch torchaudio --index-url $torchPlan.IndexUrl
+# Safety net: if a CUDA PC somehow ended up with a non-CUDA torch wheel, restore it immediately
+if ($activePlan.Device -eq "cuda" -and ($verifyOut -match "cuda_build=None" -or $verifyOut -match "cuda_available=False")) {
+    Write-Warn "CUDA wheel was overwritten or inactive during dependency resolution. Force-restoring $($activePlan.Label) wheel..."
+    & $venvPython -m pip install --force-reinstall --no-deps torch torchaudio --index-url $activePlan.IndexUrl
     $verifyOut = & $venvPython -c $verifyScript
     Write-Ok $verifyOut
+    if ($verifyOut -match "cuda_available=False") {
+        Write-Warn "CUDA is still inactive after restoring $($activePlan.Label). Please update your NVIDIA driver and re-run setup."
+    }
 }
 
-# Create .env.local if missing (never overwrite user's existing secrets/config)
+$finalDevice = if ($verifyOut -match "cuda_available=True") { "cuda" } else { "cpu" }
+
+# Create .env.local if missing (never overwrite existing user settings/keys)
 if (-not (Test-Path $EnvLocal)) {
     $envLines = @(
-        "VOXCPM2_BASE_URL=http://localhost:7860",
-        "VOXCPM_DEVICE=$($torchPlan.Device)"
+        "VOXCPM2_BASE_URL=http://127.0.0.1:7860",
+        "VOXCPM_DEVICE=$finalDevice"
     )
     Set-Content -Path $EnvLocal -Value ($envLines -join "`r`n") -Encoding UTF8
-    Write-Ok "Created .env.local (VOXCPM_DEVICE=$($torchPlan.Device))."
+    Write-Ok "Created .env.local (VOXCPM_DEVICE=$finalDevice)."
 } else {
     Write-Info "Keeping existing .env.local unchanged."
 }
 
 # ------------------------------------------------------------------
-# 5. Install Node.js Dependencies & Build Production App
+# 4. Static Studio UI Check (No Node.js needed when out/index.html exists)
 # ------------------------------------------------------------------
-Write-Step "5/5 Installing Web App Dependencies & Building Production Bundle"
-Push-Location $RepoRoot
-try {
-    Write-Info "Running npm install..."
-    & npm install --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "npm install failed."
+Write-Step "4/4 Verifying Studio UI Bundle"
+if ((Test-Path $StaticOut) -and (-not $RebuildUi)) {
+    Write-Ok "Pre-built Studio UI found (out\index.html). Node.js is not required."
+} else {
+    $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
+    if (-not $nodeCmd) {
+        Write-Warn "Pre-built out\index.html is missing and Node.js is not installed. Installing Node.js LTS via winget..."
+        [void](Try-WingetInstall "OpenJS.NodeJS.LTS" "Node.js LTS")
+        $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
+    }
+    if (-not $nodeCmd) {
+        Write-Err "Node.js 20+ is required to build the UI because out\index.html is missing."
         exit 1
     }
-
-    Write-Info "Running TypeScript check (npm run lint)..."
-    & npm run lint
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "TypeScript check failed."
-        exit 1
+    Push-Location $RepoRoot
+    try {
+        Write-Info "Installing Node.js build dependencies..."
+        & npm install
+        if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+        Write-Info "Exporting static Studio UI (out/)..."
+        & npm run build
+        if ($LASTEXITCODE -ne 0) { throw "npm run build failed." }
+        $dotNext = Join-Path $RepoRoot ".next"
+        if (Test-Path $dotNext) { Remove-Item -Recurse -Force $dotNext -ErrorAction SilentlyContinue }
+        Write-Ok "Static Studio UI built successfully."
+    } finally {
+        Pop-Location
     }
-
-    Write-Info "Building Next.js production bundle (npm run build)..."
-    & npm run build
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "Next.js build failed."
-        exit 1
-    }
-} finally {
-    Pop-Location
 }
 
 Write-Host ""
-Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Setup Complete! Delights Vox is ready." -ForegroundColor Green
-Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  PyTorch : $verifyOut" -ForegroundColor White
-Write-Host "  Launch  : Double-click Delights-Vox.exe" -ForegroundColor Cyan
-Write-Host "  Stop    : Double-click Delights-Vox.exe --stop" -ForegroundColor Cyan
-Write-Host "  Note    : First launch will download openbmb/VoxCPM2 weights (~2 GB)." -ForegroundColor Gray
-Write-Host ""
+Write-Ok "Delights Vox setup complete! Active device: $finalDevice"

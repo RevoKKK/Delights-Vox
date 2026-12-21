@@ -233,8 +233,8 @@ namespace DelightsLauncher
 
             fastCard = CreateOptionCard(
                 new Point(24, 88),
-                "Fast Setup - Online (Hugging Face)",
-                "Quick start (~1-2 min). Installs Node.js (if needed) and builds the Studio.\nWorks on any PC without an NVIDIA GPU. Local GPU can be added later.",
+                "Recommended Setup - Auto-Detect GPU / CPU",
+                "Automatically detects your NVIDIA GPU & matching CUDA PyTorch wheel\n(or CPU fallback), installs Python 3.10-3.12, VoxCPM2, and local Studio.",
                 true,
                 out rbFast
             );
@@ -242,8 +242,8 @@ namespace DelightsLauncher
 
             fullCard = CreateOptionCard(
                 new Point(24, 198),
-                "Full Setup - Local NVIDIA GPU + Online (HF)",
-                "Complete offline engine (~5-15 min). Checks Node.js, Python 3.10-3.12,\nNVIDIA CUDA, PyTorch, VoxCPM2, and builds the Studio.",
+                "CPU-Only Setup (No NVIDIA GPU)",
+                "Installs the lightweight CPU PyTorch build and VoxCPM2 for PCs without\nan NVIDIA GPU. GPU support can be added later with --setup.",
                 false,
                 out rbFull
             );
@@ -378,8 +378,8 @@ namespace DelightsLauncher
 
     internal sealed class StudioMainForm : Form
     {
-        private const string AppUrl = "http://127.0.0.1:3000";
-        private const string HealthUrl = "http://127.0.0.1:3000/api/health";
+        private const string AppUrl = "http://127.0.0.1:7860";
+        private const string HealthUrl = "http://127.0.0.1:7860/api/health";
         private static readonly HashSet<string> AllowedEditMenuItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "undo",
@@ -412,7 +412,7 @@ namespace DelightsLauncher
         {
             this.repoRoot = repoRoot;
             this.stateFilePath = Path.Combine(repoRoot, "data", "window-state.ini");
-            this.logFilePath = Path.Combine(repoRoot, "data", "logs", "next-studio.log");
+            this.logFilePath = Path.Combine(repoRoot, "data", "logs", "studio-server.log");
 
             Text = "Delights Vox";
             BackColor = Color.FromArgb(11, 13, 18);
@@ -508,7 +508,7 @@ namespace DelightsLauncher
                 bool serverReady = await WaitForHealthAsync(45000);
                 if (!serverReady)
                 {
-                    SetSplashStatus("Studio server did not respond. Check data\\logs\\next-studio.log.");
+                    SetSplashStatus("Studio server did not respond. Check data\\logs\\studio-server.log.");
                     return;
                 }
 
@@ -807,13 +807,19 @@ namespace DelightsLauncher
 
         private void StartNextServer()
         {
-            // Clean any stale listener on port 3000 before launching
-            Program.KillListeningPorts(new int[] { 3000 });
+            // Clean any stale listener on port 7860 before launching
+            Program.KillListeningPorts(new int[] { 7860 });
 
-            string nextBin = Path.Combine(repoRoot, "node_modules", "next", "dist", "bin", "next");
-            if (!File.Exists(nextBin))
+            string localServerDir = Path.Combine(repoRoot, "local-server");
+            string pyExe = Path.Combine(localServerDir, ".voxcpm-venv", "Scripts", "python.exe");
+            string serverPy = Path.Combine(localServerDir, "server.py");
+            if (!File.Exists(pyExe))
             {
-                throw new FileNotFoundException("Next.js binary not found. Run setup first.", nextBin);
+                throw new FileNotFoundException("Local Python venv not found. Run setup first.", pyExe);
+            }
+            if (!File.Exists(serverPy))
+            {
+                throw new FileNotFoundException("local-server/server.py not found.", serverPy);
             }
 
             PrepareLogFile();
@@ -822,9 +828,9 @@ namespace DelightsLauncher
             string userPath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
 
             ProcessStartInfo psi = new ProcessStartInfo();
-            psi.FileName = "node";
-            psi.Arguments = "\"" + nextBin + "\" start -H 127.0.0.1 -p 3000";
-            psi.WorkingDirectory = repoRoot;
+            psi.FileName = pyExe;
+            psi.Arguments = "-u \"" + serverPy + "\"";
+            psi.WorkingDirectory = localServerDir;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
@@ -832,7 +838,9 @@ namespace DelightsLauncher
             psi.EnvironmentVariables["PATH"] = machinePath + ";" + userPath;
             psi.EnvironmentVariables["NODE_ENV"] = "production";
             psi.EnvironmentVariables["HOSTNAME"] = "127.0.0.1";
-            psi.EnvironmentVariables["PORT"] = "3000";
+            psi.EnvironmentVariables["VOXCPM_HOST"] = "127.0.0.1";
+            psi.EnvironmentVariables["VOXCPM_PORT"] = "7860";
+            psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
 
             nextProcess = new Process();
             nextProcess.StartInfo = psi;
@@ -1171,7 +1179,7 @@ namespace DelightsLauncher
             }
             catch { }
 
-            KillListeningPorts(new int[] { 7860, 3000 });
+            KillListeningPorts(new int[] { 7860 });
         }
 
         private static void FocusExistingInstance()
@@ -1270,11 +1278,11 @@ namespace DelightsLauncher
                     return;
                 }
 
-                bool hasNext = File.Exists(Path.Combine(repoRoot, "node_modules", "next", "dist", "bin", "next"));
-                bool hasBuild = File.Exists(Path.Combine(repoRoot, ".next", "BUILD_ID"));
+                bool hasVenv = File.Exists(Path.Combine(repoRoot, "local-server", ".voxcpm-venv", "Scripts", "python.exe"));
+                bool hasStaticUi = File.Exists(Path.Combine(repoRoot, "out", "index.html"));
 
-                // 1. First-time setup
-                if (forceSetup || !hasNext || !hasBuild)
+                // 1. First-time setup (Python FastAPI venv + static UI)
+                if (forceSetup || !hasVenv || !hasStaticUi)
                 {
                     if (!File.Exists(setupRunner))
                     {
@@ -1299,7 +1307,7 @@ namespace DelightsLauncher
                         createShortcuts = form.CreateShortcuts;
                     }
 
-                    string modeArg = choice == SetupChoice.FullLocalGpu ? "Full" : "Fast";
+                    string modeArg = choice == SetupChoice.FullLocalGpu ? "Cpu" : "Auto";
                     string shortcutArg = createShortcuts ? " -CreateShortcut" : "";
                     string psArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + setupRunner + "\" -Mode " + modeArg + shortcutArg;
 
@@ -1308,21 +1316,15 @@ namespace DelightsLauncher
                         return;
                     }
                 }
-                // 2. Auto-rebuild on code/asset changes
-                else
+                // 2. Explicit rebuild only (--rebuild flag); runtime requires no Node.js or .next
+                else if (forceRebuild)
                 {
-                    bool needsNpmInstall = false;
-                    bool shouldRebuild = NeedsRebuild(repoRoot, out needsNpmInstall);
-                    if (forceRebuild || shouldRebuild)
+                    if (File.Exists(setupRunner))
                     {
-                        if (File.Exists(setupRunner))
+                        string rebuildArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + setupRunner + "\" -Mode Rebuild";
+                        if (!RunPowerShellVisible(repoRoot, rebuildArgs))
                         {
-                            string installArg = needsNpmInstall ? " -NeedsInstall" : "";
-                            string rebuildArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + setupRunner + "\" -Mode Rebuild" + installArg;
-                            if (!RunPowerShellVisible(repoRoot, rebuildArgs))
-                            {
-                                return;
-                            }
+                            return;
                         }
                     }
                 }

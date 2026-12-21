@@ -26,16 +26,42 @@ import threading
 import time
 from typing import Optional
 
-import gradio as gr
 import numpy as np
 import soundfile as sf
-import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from voxcpm import VoxCPM
+# Lazy-loaded in background so FastAPI binds port 7860 in ~1s
+torch = None
+VoxCPM = None
+_ML_IMPORT_LOCK = threading.Lock()
+_ENGINE_STATE = {
+    "stage": "initializing",
+    "ready": False,
+    "message": "Starting local GPU engine...",
+    "error": "",
+}
+
+
+def _ensure_ml_imports():
+    global torch, VoxCPM
+    if torch is not None and VoxCPM is not None:
+        return
+    with _ML_IMPORT_LOCK:
+        if torch is None:
+            _ENGINE_STATE["stage"] = "loading_libs"
+            _ENGINE_STATE["message"] = "Loading PyTorch & CUDA..."
+            import torch as _torch
+            torch = _torch
+        if VoxCPM is None:
+            from voxcpm import VoxCPM as _VoxCPM
+            VoxCPM = _VoxCPM
+
+
+def _get_engine_state():
+    return dict(_ENGINE_STATE)
 
 APP_TAG = "[delights-local]"
 MODEL = os.environ.get("VOXCPM_MODEL_DIR", "openbmb/VoxCPM2")
@@ -49,43 +75,29 @@ LOAD_DENOISER = os.environ.get("VOXCPM_LOAD_DENOISER", "1") not in ("0", "false"
 
 TEMP_ROOT = os.path.join(tempfile.gettempdir(), "delights-vox")
 REF_CACHE_DIR = os.path.join(TEMP_ROOT, "references")
-GRADIO_OUT_DIR = os.path.join(TEMP_ROOT, "outputs")
+TEMP_OUT_DIR = os.path.join(TEMP_ROOT, "outputs")
 os.makedirs(REF_CACHE_DIR, exist_ok=True)
-os.makedirs(GRADIO_OUT_DIR, exist_ok=True)
+os.makedirs(TEMP_OUT_DIR, exist_ok=True)
 
-print(
-    f"{APP_TAG} loading VoxCPM2 from '{MODEL}' "
-    f"(device={DEVICE}, denoiser={LOAD_DENOISER}) ...",
-    flush=True,
-)
-try:
-    model = VoxCPM.from_pretrained(
-        MODEL,
-        load_denoiser=LOAD_DENOISER,
-        device=None if DEVICE == "auto" else DEVICE,
-    )
-    print(f"{APP_TAG} model loaded on {model.tts_model.device}.", flush=True)
-    _cached_device = str(model.tts_model.device)
-    _cached_sample_rate = int(model.tts_model.sample_rate)
-except Exception as exc:  # noqa: BLE001
-    print(f"{APP_TAG} FATAL: could not load VoxCPM2: {exc}", file=sys.stderr, flush=True)
-    raise
+model = None
+_cached_device = DEVICE
+_cached_sample_rate = 24000
 
 
 def _cleanup_memory():
     """Release temporary tensors and fragmented GPU VRAM between chunks."""
     gc.collect()
-    if torch.cuda.is_available():
+    if torch is not None and torch.cuda.is_available():
         torch.cuda.empty_cache()
-    elif hasattr(torch, "mps") and torch.backends.mps.is_available():
+    elif torch is not None and hasattr(torch, "mps") and torch.backends.mps.is_available():
         torch.mps.empty_cache()
 
 
 def _cleanup_old_outputs(max_age_seconds: int = 900):
-    """Prevent Gradio output temp WAV files from piling up on disk."""
+    """Prevent temporary output WAV files from piling up on disk."""
     now = time.time()
     try:
-        for entry in os.scandir(GRADIO_OUT_DIR):
+        for entry in os.scandir(TEMP_OUT_DIR):
             if not entry.is_file():
                 continue
             if now - entry.stat().st_mtime > max_age_seconds:
@@ -97,30 +109,62 @@ def _cleanup_old_outputs(max_age_seconds: int = 900):
         pass
 
 
-# Warm the generate path BEFORE serving so chunk 1 is never a cold take.
-try:
-    print(f"{APP_TAG} warmup ...", flush=True)
-    with torch.inference_mode():
-        _warm = model.generate(
-            text="မင်္ဂလာပါ။ ဒါက မော်ဒယ်ကို သွေးပူလေ့ကျင့်ခန်းအနေနဲ့ အသုံးပြုသော စာကြောင်း ဖြစ်ပါတယ်။",
-            cfg_value=2.0,
-            inference_timesteps=10,
-        )
-    del _warm
-    _cleanup_memory()
-    print(f"{APP_TAG} warmup done.", flush=True)
-except Exception as exc:  # noqa: BLE001
-    print(f"{APP_TAG} warmup skipped: {exc}", file=sys.stderr, flush=True)
+def _preload_and_warmup_background():
+    """Load PyTorch, VoxCPM2, and warm GPU in the background so FastAPI responds instantly."""
+    global model, _cached_device, _cached_sample_rate, _last_used_at
+    with INFERENCE_LOCK:
+        try:
+            _ensure_ml_imports()
+            if model is None:
+                _ENGINE_STATE["stage"] = "loading_model"
+                _ENGINE_STATE["message"] = "Loading VoxCPM2 GPU model..."
+                print(
+                    f"{APP_TAG} background loading VoxCPM2 from '{MODEL}' "
+                    f"(device={DEVICE}, denoiser={LOAD_DENOISER}) ...",
+                    flush=True,
+                )
+                model = VoxCPM.from_pretrained(
+                    MODEL,
+                    load_denoiser=LOAD_DENOISER,
+                    device=None if DEVICE == "auto" else DEVICE,
+                )
+                _cached_device = str(model.tts_model.device)
+                _cached_sample_rate = int(model.tts_model.sample_rate)
+                print(f"{APP_TAG} model loaded on {_cached_device}.", flush=True)
+            _ENGINE_STATE["stage"] = "warming_up"
+            _ENGINE_STATE["message"] = "Warming up GPU engine..."
+            print(f"{APP_TAG} warmup ...", flush=True)
+            with torch.inference_mode():
+                _warm = model.generate(
+                    text="မင်္ဂလာပါ။ ဒါက မော်ဒယ်ကို သွေးပူလေ့ကျင့်ခန်းအနေနဲ့ အသုံးပြုသော စာကြောင်း ဖြစ်ပါတယ်။",
+                    cfg_value=2.0,
+                    inference_timesteps=10,
+                )
+            del _warm
+            _cleanup_memory()
+            _last_used_at = time.monotonic()
+            _ENGINE_STATE["stage"] = "ready"
+            _ENGINE_STATE["ready"] = True
+            _ENGINE_STATE["error"] = ""
+            _ENGINE_STATE["message"] = f"Local GPU ready ({_cached_device})."
+            print(f"{APP_TAG} warmup done.", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            _ENGINE_STATE["stage"] = "error"
+            _ENGINE_STATE["ready"] = False
+            _ENGINE_STATE["error"] = str(exc)
+            _ENGINE_STATE["message"] = f"Local GPU load failed: {exc}"
+            print(f"{APP_TAG} background preload/warmup failed: {exc}", file=sys.stderr, flush=True)
 
 
 INFERENCE_LOCK = threading.Lock()
-IDLE_UNLOAD_SECONDS = max(0, int(os.environ.get("VOXCPM_IDLE_UNLOAD_SECONDS", "900")))
+IDLE_UNLOAD_SECONDS = 0  # Disabled: keep GPU model resident while Delights Vox is open
 _last_used_at = time.monotonic()
 
 
 def ensure_model_loaded():
     """Return the loaded VoxCPM model, transparently reloading if auto-unloaded while idle."""
     global model, _cached_device, _cached_sample_rate, _last_used_at
+    _ensure_ml_imports()
     if model is None:
         print(f"{APP_TAG} reloading VoxCPM2 model after idle VRAM unload ...", flush=True)
         model = VoxCPM.from_pretrained(
@@ -130,6 +174,10 @@ def ensure_model_loaded():
         )
         _cached_device = str(model.tts_model.device)
         _cached_sample_rate = int(model.tts_model.sample_rate)
+        _ENGINE_STATE["stage"] = "ready"
+        _ENGINE_STATE["ready"] = True
+        _ENGINE_STATE["error"] = ""
+        _ENGINE_STATE["message"] = f"Local GPU ready ({_cached_device})."
         print(f"{APP_TAG} model reloaded on {_cached_device}.", flush=True)
     _last_used_at = time.monotonic()
     return model
@@ -141,11 +189,14 @@ def _unload_model_locked(reason: str = "idle") -> bool:
         return False
     model = None
     _cleanup_memory()
-    if torch.cuda.is_available() and hasattr(torch.cuda, "ipc_collect"):
+    if torch is not None and torch.cuda.is_available() and hasattr(torch.cuda, "ipc_collect"):
         try:
             torch.cuda.ipc_collect()
         except Exception:
             pass
+    _ENGINE_STATE["stage"] = "unloaded"
+    _ENGINE_STATE["ready"] = False
+    _ENGINE_STATE["message"] = "Local GPU model unloaded (VRAM released). Click Start or Generate to load."
     print(f"{APP_TAG} model unloaded ({reason}) — GPU VRAM released.", flush=True)
     return True
 
@@ -175,6 +226,7 @@ def seed_inference(seed) -> int:
     stable_seed = max(0, int(seed or 0)) % (2**31)
     random.seed(stable_seed)
     np.random.seed(stable_seed)
+    _ensure_ml_imports()
     torch.manual_seed(stable_seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(stable_seed)
@@ -182,58 +234,72 @@ def seed_inference(seed) -> int:
 
 
 def estimate_median_f0_hz(wav: np.ndarray, sample_rate: int) -> float:
-    """Fast pure-NumPy autocorrelation pitch estimator (70–400 Hz) for consistency tracking."""
+    """Fast octave-stable YIN pitch estimator (65-380 Hz) matching v1.0.2 consistency guard."""
     try:
         mono = wav.mean(axis=1) if wav.ndim > 1 else wav
-        if mono.size < sample_rate // 10:
-            return 0.0
-        # Boxcar downsample to ~12 kHz (acts as cheap low-pass, highlights fundamental pitch)
-        step = max(1, sample_rate // 12000)
-        usable = (mono.size // step) * step
-        y = mono[:usable].reshape(-1, step).mean(axis=1).astype(np.float32)
-        eff_sr = sample_rate / step
-
-        win = int(eff_sr * 0.040)  # 40ms frame
-        hop = int(eff_sr * 0.020)  # 20ms hop
-        if y.size < win:
+        mono = np.asarray(mono, dtype=np.float32)
+        if mono.size < max(1024, sample_rate // 10) or sample_rate <= 0:
             return 0.0
 
-        num_frames = 1 + (y.size - win) // hop
-        idx = np.arange(win)[None, :] + (np.arange(num_frames) * hop)[:, None]
-        frames = y[idx]
+        # Boxcar downsample to ~16 kHz
+        stride = max(1, int(sample_rate // 16000))
+        usable = (mono.size // stride) * stride
+        y = mono[:usable].reshape(-1, stride).mean(axis=1).astype(np.float64)
+        eff_sr = float(sample_rate) / float(stride)
 
-        rms = np.sqrt(np.mean(frames * frames, axis=1))
-        peak_rms = float(np.max(rms)) if rms.size else 0.0
-        if peak_rms < 1e-4:
+        min_lag = max(16, int(eff_sr / 380.0))
+        max_lag = min(int(eff_sr / 65.0), 320)
+        window_size = max_lag
+        frame_size = window_size + max_lag
+        if y.size < frame_size or max_lag <= min_lag + 2:
             return 0.0
 
-        voiced = frames[rms >= max(0.015, peak_rms * 0.15)]
-        if voiced.shape[0] < 3:
+        base_hop = max(160, int(eff_sr * 0.02))
+        hop = max(base_hop, (y.size - frame_size) // 140)
+        nfft = 1 << (frame_size - 1).bit_length()
+        lags = np.arange(1, max_lag + 1, dtype=np.float64)
+        pitches = []
+
+        for start in range(0, y.size - frame_size + 1, hop):
+            seg = y[start : start + frame_size]
+            seg = seg - float(np.mean(seg))
+            x0 = seg[:window_size]
+            if float(np.sqrt(np.mean(x0 * x0))) < 0.015:
+                continue
+
+            # Exact YIN difference via FFT cross-correlation + cumulative energy
+            e0 = float(np.dot(x0, x0))
+            cs = np.concatenate(([0.0], np.cumsum(seg * seg)))
+            e1 = cs[window_size : window_size + max_lag + 1] - cs[: max_lag + 1]
+            r = np.fft.irfft(np.fft.rfft(seg, n=nfft) * np.conj(np.fft.rfft(x0, n=nfft)), n=nfft)[: max_lag + 1]
+            diff = np.maximum(0.0, e0 + e1 - 2.0 * r)
+
+            running = np.cumsum(diff[1:])
+            cmndf = np.ones(max_lag + 1, dtype=np.float64)
+            nz = running > 1e-12
+            cmndf[1:][nz] = (diff[1:][nz] * lags[nz]) / running[nz]
+
+            below = np.flatnonzero(cmndf[min_lag:max_lag] < 0.18)
+            if below.size == 0:
+                continue
+            best_lag = int(min_lag + below[0])
+            while best_lag + 1 < max_lag and cmndf[best_lag + 1] < cmndf[best_lag]:
+                best_lag += 1
+
+            if min_lag < best_lag < max_lag:
+                y0, y1, y2 = cmndf[best_lag - 1], cmndf[best_lag], cmndf[best_lag + 1]
+                denom = 2.0 * (2.0 * y1 - y0 - y2)
+                refined = (best_lag + (y2 - y0) / denom) if abs(denom) > 1e-12 else float(best_lag)
+                hz = eff_sr / refined
+                if 65.0 <= hz <= 380.0:
+                    pitches.append(hz)
+
+        if len(pitches) < 2:
             return 0.0
-
-        voiced = (voiced - voiced.mean(axis=1, keepdims=True)) * np.hanning(win)[None, :]
-        nfft = 1 << (2 * win - 1).bit_length()
-        spec = np.fft.rfft(voiced, n=nfft, axis=1)
-        acf = np.fft.irfft(spec * np.conj(spec), n=nfft, axis=1)[:, :win]
-        norm = acf[:, 0:1] + 1e-12
-        acf = acf / norm
-
-        min_lag = max(2, int(eff_sr / 400.0))
-        max_lag = min(win - 1, int(eff_sr / 70.0))
-        if max_lag <= min_lag:
-            return 0.0
-
-        region = acf[:, min_lag:max_lag]
-        rel_idx = np.argmax(region, axis=1)
-        peaks = region[np.arange(region.shape[0]), rel_idx]
-        lags = min_lag + rel_idx
-
-        confident = lags[peaks >= 0.45]
-        if confident.size < 3:
-            return 0.0
-        return round(float(np.median(eff_sr / confident)), 2)
+        return round(float(np.median(pitches)), 1)
     except Exception:
         return 0.0
+
 
 
 def _decode_base64_audio(audio_base64: str) -> bytes:
@@ -393,6 +459,7 @@ def _run_synthesis(
     inference_timesteps: Optional[int],
     retry_badcase: Optional[bool],
     consistency_seed: Optional[int],
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[np.ndarray, int, dict]:
     if not text or not text.strip():
         raise ValueError("Text is required.")
@@ -429,6 +496,27 @@ def _run_synthesis(
         wav_np: Optional[np.ndarray] = None
         sample_rate = int(active_model.tts_model.sample_rate)
         device_str = str(active_model.tts_model.device)
+        hook_handles = []
+        if cancel_event is not None:
+            if cancel_event.is_set():
+                raise InterruptedError("Generation stopped by user.")
+
+            def _cancel_pre_hook(_mod, _inp):
+                if cancel_event.is_set():
+                    raise InterruptedError("Generation stopped by user.")
+
+            tts_mod = getattr(active_model, "tts_model", None)
+            if tts_mod is not None:
+                targets = [
+                    getattr(tts_mod, "base_lm", None),
+                    getattr(tts_mod, "feat_decoder", None),
+                ]
+                targets = [m for m in targets if m is not None and hasattr(m, "register_forward_pre_hook")]
+                if not targets and hasattr(tts_mod, "register_forward_pre_hook"):
+                    targets = [tts_mod]
+                for target_mod in targets:
+                    hook_handles.append(target_mod.register_forward_pre_hook(_cancel_pre_hook))
+
         try:
             with torch.inference_mode():
                 wav = active_model.generate(**kwargs)
@@ -438,6 +526,11 @@ def _run_synthesis(
                     wav_np = np.asarray(wav, dtype=np.float32)
                 del wav
         finally:
+            for handle in hook_handles:
+                try:
+                    handle.remove()
+                except Exception:
+                    pass
             _last_used_at = time.monotonic()
             _cleanup_memory()
         elapsed = time.perf_counter() - t0
@@ -464,63 +557,9 @@ def _run_synthesis(
     return wav_np, sample_rate, meta
 
 
-# --- Gradio handler (preserves exact 11-arg contract) ---
-def generate(
-    text,
-    control,
-    audio,
-    use_prompt_text,
-    prompt_text,
-    cfg_value,
-    normalize,
-    denoise,
-    inference_timesteps=None,
-    retry_badcase=None,
-    consistency_seed=None,
-):
-    if not text or not text.strip():
-        raise gr.Error("Text is required.")
 
-    ref_path = None
-    if audio is not None:
-        ref_path = audio if isinstance(audio, str) else None
-        if ref_path is None:
-            try:
-                sample_rate_in, samples = audio
-            except (TypeError, ValueError) as exc:
-                raise gr.Error("Reference audio could not be read.") from exc
-            ref_path = os.path.join(REF_CACHE_DIR, "gradio_reference.wav")
-            sf.write(ref_path, np.asarray(samples), int(sample_rate_in))
-
-    try:
-        wav_np, sample_rate, _ = _run_synthesis(
-            text=text,
-            control=control,
-            ref_path=ref_path,
-            use_prompt_text=bool(use_prompt_text),
-            prompt_text=prompt_text,
-            cfg_value=cfg_value,
-            normalize=bool(normalize),
-            denoise=bool(denoise),
-            inference_timesteps=inference_timesteps,
-            retry_badcase=retry_badcase,
-            consistency_seed=consistency_seed,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise gr.Error(str(exc)) from exc
-
-    _cleanup_old_outputs()
-    output = tempfile.NamedTemporaryFile(
-        dir=GRADIO_OUT_DIR, prefix="delights-output-", suffix=".wav", delete=False
-    )
-    out_path = output.name
-    output.close()
-    sf.write(out_path, wav_np, sample_rate, subtype="PCM_24")
-    return out_path
-
-
-# --- Direct FastAPI app (bypasses Gradio SSE queue for local stability) ---
-app = FastAPI(title="Delights Vox Local Server")
+# --- Standalone FastAPI app (Delights Vox Studio + Local GPU Engine) ---
+app = FastAPI(title="Delights Vox Studio", version="1.0.3")
 
 
 class ReferencePayload(BaseModel):
@@ -544,7 +583,7 @@ class DirectGeneratePayload(BaseModel):
     consistency_seed: int = 0
 
 
-@app.get("/api/health")
+@app.get("/api/engine/health")
 def api_health():
     return {
         "ok": True,
@@ -580,7 +619,7 @@ def api_upload_reference(payload: ReferencePayload):
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"Invalid reference audio: {exc}") from exc
 
-@app.post("/api/generate")
+@app.post("/api/engine/generate")
 def api_generate(payload: DirectGeneratePayload):
     ref_path = None
     if payload.reference_id:
@@ -627,35 +666,83 @@ def api_generate(payload: DirectGeneratePayload):
     return Response(content=buf.getvalue(), media_type="audio/wav", headers=headers)
 
 
-# --- Mount Gradio UI + /gradio_api/* at "/" (FastAPI /api/* routes take priority) ---
-demo = gr.Interface(
-    fn=generate,
-    inputs=[
-        gr.Textbox(label="text"),
-        gr.Textbox(label="control"),
-        gr.Audio(label="audio", type="filepath"),
-        gr.Checkbox(label="use_prompt_text", value=False),
-        gr.Textbox(label="prompt_text", value=""),
-        gr.Slider(1.0, 4.0, value=2.0, step=0.1, label="cfg_value"),
-        gr.Checkbox(label="normalize", value=True),
-        gr.Checkbox(label="denoise", value=False),
-        gr.Slider(4, 50, value=20, step=1, label="inference_timesteps"),
-        gr.Checkbox(label="retry_badcase", value=True),
-        gr.Number(value=0, precision=0, label="consistency_seed"),
-    ],
-    outputs=gr.Audio(label="output"),
-    api_name="generate",
-    flagging_mode="never",
-    concurrency_limit=1,
-    time_limit=None,
-    delete_cache=(3600, 3600),
-)
-demo.queue(default_concurrency_limit=1, max_size=8)
-app = gr.mount_gradio_app(app, demo, path="/")
+
+
+
+# --- Mount Delights Vox Studio API & Static UI ---
+from api.core_routes import register_engine_control_callbacks, register_engine_state_callback
+from api.history_and_generation_routes import register_synth_callback
+from api.mount_all import mount_delights_vox_api
+
+
+def _studio_inprocess_synth(
+    text: str,
+    control: str = "",
+    ref_audio_b64: Optional[str] = None,
+    ref_ext: str = ".wav",
+    ref_text: str = "",
+    speed: float = 1.0,
+    seed: int = 42,
+    cfg: float = 2.0,
+    steps: int = 20,
+    denoise: bool = False,
+    normalize: bool = True,
+    cancel_event: Optional[threading.Event] = None,
+):
+    ref_path = None
+    ref_f0 = 0.0
+    if ref_audio_b64:
+        raw_bytes = _decode_base64_audio(ref_audio_b64)
+        ref_id, ref_path = _store_reference_bytes(raw_bytes, ext=ref_ext or ".wav")
+        ref_f0 = _get_cached_reference_f0(ref_id, ref_path)
+    wav_np, sample_rate, meta = _run_synthesis(
+        text=text,
+        control=control or "",
+        ref_path=ref_path,
+        use_prompt_text=bool(ref_text and ref_path),
+        prompt_text=ref_text or "",
+        cfg_value=float(cfg),
+        normalize=bool(normalize),
+        denoise=bool(denoise),
+        inference_timesteps=int(steps),
+        retry_badcase=True,
+        consistency_seed=int(seed),
+        cancel_event=cancel_event,
+    )
+    buf = io.BytesIO()
+    sf.write(buf, wav_np, sample_rate, format="WAV", subtype="PCM_24")
+    out_meta = dict(meta) if isinstance(meta, dict) else {}
+    out_meta["reference_median_f0_hz"] = round(float(ref_f0), 1)
+    return buf.getvalue(), out_meta
+
+
+def _request_engine_load():
+    if _ENGINE_STATE.get("stage") in {"unloaded", "stopped", "error"}:
+        _ENGINE_STATE["stage"] = "loading_model"
+        _ENGINE_STATE["ready"] = False
+        _ENGINE_STATE["message"] = "Loading VoxCPM2 GPU model..."
+        threading.Thread(target=_preload_and_warmup_background, name="voxcpm-reload", daemon=True).start()
+
+
+def _request_engine_unload():
+    with INFERENCE_LOCK:
+        unloaded = _unload_model_locked(reason="manual")
+        if not unloaded:
+            _ENGINE_STATE["stage"] = "unloaded"
+            _ENGINE_STATE["ready"] = False
+            _ENGINE_STATE["message"] = "Local GPU model unloaded (VRAM released)."
+        return unloaded
+
+
+register_engine_state_callback(_get_engine_state)
+register_engine_control_callbacks(_request_engine_load, _request_engine_unload)
+register_synth_callback(_studio_inprocess_synth)
+mount_delights_vox_api(app)
 
 
 if __name__ == "__main__":
     host = os.environ.get("VOXCPM_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = int(os.environ.get("VOXCPM_PORT", "7860"))
-    print(f"{APP_TAG} serving Direct API + Gradio on http://{host}:{port}", flush=True)
+    threading.Thread(target=_preload_and_warmup_background, name="voxcpm-preload", daemon=True).start()
+    print(f"{APP_TAG} serving Direct FastAPI on http://{host}:{port}", flush=True)
     uvicorn.run(app, host=host, port=port, log_level="info")

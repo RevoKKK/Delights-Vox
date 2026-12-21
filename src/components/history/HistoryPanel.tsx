@@ -33,6 +33,8 @@ interface HistoryJob {
   status: string;
   completedChunks?: number;
   totalChunks?: number;
+  hasChunks?: boolean;
+  chunkCount?: number;
   progressMessage?: string;
   review?: ListeningReview;
 }
@@ -534,7 +536,7 @@ export function HistoryPanel({ jobs, deletingJobId, loadingJobId, onLoadProject,
                     }`}
                   >
                     {job.status}
-                    {job.status === "generating" && job.totalChunks
+                    {(job.status === "generating" || job.status === "failed") && job.totalChunks
                       ? ` ${job.completedChunks || 0}/${job.totalChunks}`
                       : ""}
                   </span>
@@ -576,17 +578,24 @@ export function HistoryPanel({ jobs, deletingJobId, loadingJobId, onLoadProject,
                   </button>
                 )}
 
-                {job.audioFile && job.status === "completed" && (
-                  <button
-                    type="button"
-                    onClick={() => setChunkJob(job)}
-                    title="Edit individual audio chunks"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-studio-accent/45 bg-studio-accent/10 px-3 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
-                  >
-                    <Layers size={13} />
-                    Chunks
-                  </button>
-                )}
+                {job.status !== "generating" &&
+                  ((job.audioFile && job.status === "completed") || job.hasChunks || (job.completedChunks ?? 0) > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => setChunkJob(job)}
+                      title={
+                        job.status === "completed"
+                          ? "Edit individual audio chunks"
+                          : "Inspect or edit completed chunks from this stopped/failed run"
+                      }
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-studio-accent/45 bg-studio-accent/10 px-3 text-xs font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+                    >
+                      <Layers size={13} />
+                      {job.status === "completed"
+                        ? "Chunks"
+                        : `Chunks (${job.chunkCount || job.completedChunks || 0})`}
+                    </button>
+                  )}
 
                 <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px bg-studio-border sm:inline-block" />
 
@@ -635,7 +644,7 @@ export function HistoryPanel({ jobs, deletingJobId, loadingJobId, onLoadProject,
                 {job.rawAudioFile && (
                   <>
                     <p className="text-xs font-medium text-studio-muted">Raw (un-mastered) — A/B</p>
-                    <HistoryAudioPlayer filename={job.rawAudioFile} />
+                    <HistoryAudioPlayer filename={job.rawAudioFile} jobId={job.id} />
                   </>
                 )}
               </div>

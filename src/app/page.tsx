@@ -7,6 +7,7 @@ import { StudioPageShell } from "@/components/layout/StudioPageShell";
 import { useVoiceWorkspace } from "@/contexts/VoiceWorkspaceProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AudioPreview } from "@/components/voiceover/AudioPreview";
+import { BurmeseLexiconModal } from "@/components/voiceover/BurmeseLexiconModal";
 import { GenerateButton } from "@/components/voiceover/GenerateButton";
 import { NormalizationApprovalPanel } from "@/components/voiceover/NormalizationApprovalPanel";
 import { ScriptInput } from "@/components/voiceover/ScriptInput";
@@ -19,6 +20,7 @@ export default function Home() {
   const [deletingProfile, setDeletingProfile] = useState(false);
   const [confirmNewProject, setConfirmNewProject] = useState(false);
   const [chunkModalOpen, setChunkModalOpen] = useState(false);
+  const [lexiconOpen, setLexiconOpen] = useState(false);
 
   // Consume one-shot draft sent from Script tab during this session (never restores old sessions)
   useEffect(() => {
@@ -79,15 +81,14 @@ export default function Home() {
             onNewProject={handleNewProjectClick}
             newProjectDisabled={ws.isGenerating || !hasWorkspaceContent}
           />
-          {ws.isBurmeseScript && (
-            <NormalizationApprovalPanel
-              result={ws.normalization}
-              loading={ws.normalizationLoading}
-              approved={ws.normalizationApproved}
-              onRefresh={() => void ws.refreshNormalization()}
-              onApprove={() => ws.setNormalizationApproved(true)}
-            />
-          )}
+          <NormalizationApprovalPanel
+            result={ws.normalization}
+            loading={ws.normalizationLoading}
+            approved={ws.normalizationApproved}
+            onRefresh={() => void ws.refreshNormalization()}
+            onApprove={() => ws.setNormalizationApproved(true)}
+            onOpenLexicon={() => setLexiconOpen(true)}
+          />
         </div>
 
         <aside className="grid content-start gap-5">
@@ -128,7 +129,6 @@ export default function Home() {
             onProfileDelete={() => {
               if (ws.selectedProfileId) setConfirmDeleteProfile(true);
             }}
-            onLexiconSaved={() => void ws.refreshNormalization()}
           />
           <GenerateButton
             disabled={ws.generateDisabled || ws.capabilityDisabled}
@@ -145,6 +145,11 @@ export default function Home() {
             progressMessage={ws.progress?.message}
             onCancel={ws.status === "generating" ? () => void ws.handleCancelGeneration() : undefined}
             cancelling={ws.cancelling}
+            onOpenChunks={
+              ws.status === "failed" && (ws.audioResult?.jobId || ws.lastJobId) && (ws.progress?.completed ?? 0) > 0
+                ? () => setChunkModalOpen(true)
+                : undefined
+            }
           />
           <AudioPreview
             result={ws.audioResult}
@@ -153,13 +158,22 @@ export default function Home() {
         </aside>
       </div>
 
-      {chunkModalOpen && ws.audioResult?.jobId && (
+      {chunkModalOpen && (ws.audioResult?.jobId || ws.lastJobId) && (
         <ChunkEditorModal
-          job={{ id: ws.audioResult.jobId, title: ws.title || ws.audioResult.filename || "Current Project" }}
+          job={{
+            id: (ws.audioResult?.jobId || ws.lastJobId) as string,
+            title: ws.title || ws.audioResult?.filename || "Current Project"
+          }}
           onClose={() => setChunkModalOpen(false)}
           onMasterAudioUpdated={(jobId, version) => ws.refreshAudioPreviewVersion(jobId, version)}
         />
       )}
+
+      <BurmeseLexiconModal
+        open={lexiconOpen}
+        onClose={() => setLexiconOpen(false)}
+        onLexiconSaved={() => void ws.refreshNormalization()}
+      />
 
       <ConfirmDialog
         open={confirmNewProject}

@@ -1,13 +1,13 @@
-﻿param(
-    [ValidateSet("Fast", "Full", "Rebuild")]
-    [string]$Mode = "Fast",
+param(
+    [ValidateSet("Auto", "Cpu", "Full", "Fast", "Rebuild")]
+    [string]$Mode = "Auto",
     [switch]$CreateShortcut,
     [switch]$NeedsInstall
 )
 
 $ErrorActionPreference = "Stop"
 $Host.UI.RawUI.WindowTitle = if ($Mode -eq "Rebuild") {
-    "Delights Vox - Updating Studio Build"
+    "Delights Vox - Updating Studio UI"
 } else {
     "Delights Vox - First-Time Setup"
 }
@@ -23,23 +23,9 @@ function Write-Step([string]$Title) {
     Write-Host "============================================================" -ForegroundColor DarkCyan
 }
 
-function Refresh-SessionPath {
-    $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
-    $userPath    = [System.Environment]::GetEnvironmentVariable("Path", "User")
-    $env:Path    = "$machinePath;$userPath"
-}
-
-function Get-NodeMajorVersion {
+function Stop-StudioServer {
     try {
-        $ver = (& node -v 2>$null).Trim()
-        if ($ver -match '^v(\d+)\.') { return [int]$Matches[1] }
-    } catch {}
-    return 0
-}
-
-function Stop-NextServerOnly {
-    try {
-        $pids = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue |
+        $pids = Get-NetTCPConnection -LocalPort 7860 -State Listen -ErrorAction SilentlyContinue |
             Select-Object -ExpandProperty OwningProcess -Unique
         foreach ($p in $pids) {
             if ($p -gt 0) {
@@ -51,70 +37,45 @@ function Stop-NextServerOnly {
 
 try {
     if ($Mode -eq "Rebuild") {
-        Write-Step "Code Changes Detected - Rebuilding Delights Vox"
-        Stop-NextServerOnly
+        Write-Step "Rebuilding Static Studio UI (out/)"
+        Stop-StudioServer
 
-        if ($NeedsInstall) {
-            Write-Step "Updating Dependencies (npm install)"
+        if ($NeedsInstall -or -not (Test-Path (Join-Path $RepoRoot "node_modules"))) {
+            Write-Step "Installing Build Dependencies (npm install)"
             & npm install
             if ($LASTEXITCODE -ne 0) {
                 throw "npm install failed with exit code $LASTEXITCODE."
             }
         }
 
-        Write-Step "Building Updated Production Bundle (npm run build)"
+        Write-Step "Building Static UI Bundle (npm run build)"
         & npm run build
         if ($LASTEXITCODE -ne 0) {
             throw "npm run build failed with exit code $LASTEXITCODE."
         }
+        $dotNext = Join-Path $RepoRoot ".next"
+        if (Test-Path $dotNext) { Remove-Item -Recurse -Force $dotNext -ErrorAction SilentlyContinue }
 
         Write-Host ""
-        Write-Host "  [DONE] Build updated! Launching Delights Vox..." -ForegroundColor Green
+        Write-Host "  [DONE] Studio UI updated! Launching Delights Vox..." -ForegroundColor Green
         Start-Sleep -Milliseconds 1000
         exit 0
     }
 
-    if ($Mode -eq "Full") {
-        Write-Step "Running Full Local GPU and Online Setup"
-        $fullScript = Join-Path $ScriptDir "setup-delights.ps1"
-        if (-not (Test-Path $fullScript)) {
-            throw "Missing setup script: $fullScript"
-        }
-        & $fullScript
-        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-            throw "Full setup exited with code $LASTEXITCODE."
-        }
+    $setupScript = Join-Path $ScriptDir "setup-delights.ps1"
+    if (-not (Test-Path $setupScript)) {
+        throw "Missing setup script: $setupScript"
+    }
+
+    if ($Mode -eq "Cpu") {
+        Write-Step "Running Delights Vox Local Setup (CPU-Only Mode)"
+        & $setupScript -ForceCpu
     } else {
-        Write-Step "Fast Setup (Online Hugging Face Mode)"
-
-        $nodeMajor = Get-NodeMajorVersion
-        if ($nodeMajor -lt 20) {
-            Write-Host "  Node.js 20+ not found. Attempting automatic install via winget..." -ForegroundColor Yellow
-            $winget = Get-Command winget -ErrorAction SilentlyContinue
-            if ($winget) {
-                & winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
-                Refresh-SessionPath
-                $nodeMajor = Get-NodeMajorVersion
-            }
-            if ($nodeMajor -lt 20) {
-                Write-Host "  Could not install Node.js automatically. Opening nodejs.org..." -ForegroundColor Yellow
-                Start-Process "https://nodejs.org/"
-                throw "Please install Node.js 20 LTS, then run Delights-Vox.exe again."
-            }
-        }
-        Write-Host "  [OK] Node.js $(& node -v) detected." -ForegroundColor Green
-
-        Write-Step "Installing Web Studio Dependencies (npm install)"
-        & npm install
-        if ($LASTEXITCODE -ne 0) {
-            throw "npm install failed with exit code $LASTEXITCODE."
-        }
-
-        Write-Step "Building Delights Vox Studio (npm run build)"
-        & npm run build
-        if ($LASTEXITCODE -ne 0) {
-            throw "npm run build failed with exit code $LASTEXITCODE."
-        }
+        Write-Step "Running Delights Vox Local Setup (Auto-Detect GPU / CPU)"
+        & $setupScript
+    }
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+        throw "Setup exited with code $LASTEXITCODE."
     }
 
     if ($CreateShortcut) {

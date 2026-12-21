@@ -1,0 +1,607 @@
+import io
+import math
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import soundfile as sf
+
+try:
+    from scipy.signal import lfilter as _scipy_lfilter
+except Exception:
+    _scipy_lfilter = None
+
+MIN_CHUNK_SPEED = 0.8
+MAX_CHUNK_SPEED = 1.25
+
+CHUNK_LEVEL_MAX_ADJUSTMENT_DB = 4.5
+MASTER_PEAK_TARGET_DBFS = -1.0
+MASTER_FADE_MS = 6.0
+CHUNK_EDGE_FADE_MS = 15.0
+SILENCE_HEAD_GUARD_MS = 25.0
+SILENCE_TAIL_GUARD_MS = 35.0
+CLIP_THRESHOLD = 0.992
+
+
+def clamp_chunk_speed(speed: Optional[float]) -> float:
+    try:
+        val = float(speed) if speed is not None else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(val):
+        return 1.0
+    return round(min(MAX_CHUNK_SPEED, max(MIN_CHUNK_SPEED, val)), 2)
+
+
+def decode_wav_mono(wav_bytes: bytes) -> Tuple[np.ndarray, int]:
+    data, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32", always_2d=False)
+    if data.ndim > 1:
+        data = np.mean(data, axis=1, dtype=np.float32)
+    return np.ascontiguousarray(data, dtype=np.float32), int(sr)
+
+
+def encode_pcm24_wav(samples: np.ndarray, sample_rate: int) -> bytes:
+    buf = io.BytesIO()
+    clipped = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+    sf.write(buf, clipped, int(sample_rate), format="WAV", subtype="PCM_24")
+    return buf.getvalue()
+
+
+def _biquad_filter(samples: np.ndarray, b: Tuple[float, float, float], a: Tuple[float, float, float]) -> np.ndarray:
+    """Fast 2nd-order IIR biquad filter (uses C scipy.signal.lfilter, with pure-NumPy FFT fallback)."""
+    x = np.asarray(samples, dtype=np.float64)
+    if x.size == 0:
+        return np.asarray(samples, dtype=np.float32)
+    b_arr = np.asarray(b, dtype=np.float64)
+    a_arr = np.asarray(a, dtype=np.float64)
+    if _scipy_lfilter is not None:
+        return _scipy_lfilter(b_arr, a_arr, x).astype(np.float32)
+
+    n = x.size
+    nfft = 1 << (n + 512 - 1).bit_length()
+    spec = np.fft.rfft(x, n=nfft)
+    w = 2.0 * np.pi * np.fft.rfftfreq(nfft)
+    z1 = np.exp(-1j * w)
+    z2 = z1 * z1
+    h = (b_arr[0] + b_arr[1] * z1 + b_arr[2] * z2) / (a_arr[0] + a_arr[1] * z1 + a_arr[2] * z2)
+    return np.fft.irfft(spec * h, n=nfft)[:n].astype(np.float32)
+
+
+def _clean_chunk_samples(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """DC offset removal + 70 Hz 2nd-order Butterworth HPF without early hard clipping."""
+    if samples.size < 64 or sample_rate <= 0:
+        return samples.astype(np.float32, copy=True)
+
+    x = samples.astype(np.float64) - float(np.mean(samples))
+    omega = (2.0 * math.pi * 70.0) / float(sample_rate)
+    cos_w = math.cos(omega)
+    sin_w = math.sin(omega)
+    alpha = sin_w / (2.0 * math.sqrt(0.5))
+    a0 = 1.0 + alpha
+    b = (((1.0 + cos_w) / 2.0) / a0, -(1.0 + cos_w) / a0, ((1.0 + cos_w) / 2.0) / a0)
+    a = (1.0, (-2.0 * cos_w) / a0, (1.0 - alpha) / a0)
+    return _biquad_filter(x, b, a).astype(np.float32)
+
+
+def time_stretch_samples(samples: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
+    """Pitch-preserving WSOLA time-stretch (pure NumPy, fast & artifact-free for speech)."""
+    s = clamp_chunk_speed(speed)
+    if abs(s - 1.0) < 0.005 or len(samples) < 2048:
+        return samples
+
+    win_len = max(512, int(round(sample_rate * 0.032)))
+    if win_len % 2 == 1:
+        win_len += 1
+    hop_out = win_len // 2
+    hop_in = hop_out * s
+    search_rad = max(32, int(round(sample_rate * 0.008)))
+
+    hann = np.hanning(win_len).astype(np.float32)
+    in_len = len(samples)
+    est_out_len = max(win_len, int(round(in_len / s)) + win_len)
+    out = np.zeros(est_out_len, dtype=np.float32)
+    norm = np.zeros(est_out_len, dtype=np.float32)
+
+    out[:win_len] += samples[:win_len] * hann
+    norm[:win_len] += hann
+
+    out_pos = hop_out
+    prev_in_pos = 0
+    step_idx = 1
+
+    while True:
+        target_in = int(round(step_idx * hop_in))
+        if target_in + win_len >= in_len:
+            break
+
+        natural_start = prev_in_pos + hop_out
+        lo = max(0, target_in - search_rad)
+        hi = min(in_len - win_len, target_in + search_rad)
+        best_in = target_in
+
+        if natural_start + hop_out <= in_len and hi > lo:
+            ref = samples[natural_start : natural_start + hop_out]
+            ref_norm = float(np.linalg.norm(ref)) + 1e-8
+            step_search = max(1, search_rad // 24)
+            best_score = -1e9
+            for cand in range(lo, hi + 1, step_search):
+                seg = samples[cand : cand + hop_out]
+                score = float(np.dot(ref, seg)) / (ref_norm * (float(np.linalg.norm(seg)) + 1e-8))
+                if score > best_score:
+                    best_score = score
+                    best_in = cand
+
+        if out_pos + win_len > len(out):
+            pad = max(win_len * 4, out_pos + win_len - len(out))
+            out = np.concatenate([out, np.zeros(pad, dtype=np.float32)])
+            norm = np.concatenate([norm, np.zeros(pad, dtype=np.float32)])
+
+        out[out_pos : out_pos + win_len] += samples[best_in : best_in + win_len] * hann
+        norm[out_pos : out_pos + win_len] += hann
+
+        prev_in_pos = best_in
+        out_pos += hop_out
+        step_idx += 1
+
+    final_len = min(len(out), out_pos + hop_out)
+    out = out[:final_len]
+    norm = norm[:final_len]
+    valid = norm > 1e-4
+    out[valid] /= norm[valid]
+    return out
+
+
+def time_stretch_wav_bytes(wav_bytes: bytes, speed: float) -> bytes:
+    s = clamp_chunk_speed(speed)
+    if abs(s - 1.0) < 0.005:
+        return wav_bytes
+    samples, sr = decode_wav_mono(wav_bytes)
+    stretched = time_stretch_samples(samples, sr, s)
+    return encode_pcm24_wav(stretched, sr)
+
+
+def _trim_silence_edges(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """10ms RMS window trim, -52 dBFS floor, 25ms head / 35ms tail guard."""
+    n = len(samples)
+    if n < int(sample_rate * 0.05) or sample_rate <= 0:
+        return samples
+
+    win = max(1, int(round((sample_rate * 10.0) / 1000.0)))
+    pad = (-n) % win
+    padded = np.pad(samples.astype(np.float64), (0, pad)) if pad else samples.astype(np.float64)
+    frames = padded.reshape(-1, win)
+    frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
+    peak_rms = float(np.max(frame_rms)) if frame_rms.size else 0.0
+    if peak_rms <= 0.0:
+        return samples
+
+    rms_thresh = max(peak_rms * 0.03, 10.0 ** (-52.0 / 20.0))
+    active = np.flatnonzero(frame_rms >= rms_thresh)
+    if active.size == 0:
+        return samples
+
+    first_frame = int(active[0])
+    last_frame = int(active[-1])
+    if first_frame >= last_frame and active.size <= 1:
+        return samples
+
+    head_guard = int(round((sample_rate * SILENCE_HEAD_GUARD_MS) / 1000.0))
+    tail_guard = int(round((sample_rate * SILENCE_TAIL_GUARD_MS) / 1000.0))
+    start = max(0, first_frame * win - head_guard)
+    end = min(n, (last_frame + 1) * win + tail_guard)
+    if end - start < int(sample_rate * 0.05):
+        return samples
+    return samples[start:end]
+
+
+def _apply_edge_fades(samples: np.ndarray, sample_rate: int, fade_ms: float = CHUNK_EDGE_FADE_MS) -> np.ndarray:
+    """Smooth raised-cosine fade-in/fade-out."""
+    n = len(samples)
+    fade_len = min(n // 4, max(16, int(round(sample_rate * fade_ms / 1000.0))))
+    if fade_len <= 1:
+        return samples
+    out = samples.copy()
+    ramp = (0.5 * (1.0 - np.cos(np.pi * np.arange(fade_len, dtype=np.float32) / float(fade_len)))).astype(np.float32)
+    out[:fade_len] *= ramp
+    out[-fade_len:] *= ramp[::-1]
+    return out
+
+
+def _active_rms_dbfs(samples: np.ndarray) -> float:
+    if len(samples) == 0:
+        return -90.0
+    abs_s = np.abs(samples)
+    peak = float(np.max(abs_s))
+    if peak < 1e-6:
+        return -90.0
+    thresh = max(peak * 0.015, 10.0 ** (-60.0 / 20.0))
+    active = samples[abs_s >= thresh]
+    if len(active) < 64:
+        active = samples
+    rms = float(np.sqrt(np.mean(active.astype(np.float64) ** 2)))
+    if rms < 1e-7:
+        return -90.0
+    return round(20.0 * math.log10(rms), 2)
+
+
+def _peak_dbfs(samples: np.ndarray) -> float:
+    if len(samples) == 0:
+        return -90.0
+    peak = float(np.max(np.abs(samples)))
+    if peak < 1e-7:
+        return -90.0
+    return 20.0 * math.log10(peak)
+
+
+def measure_wav_metrics(wav_bytes: bytes, text: str, median_f0_hz: float = 0.0) -> Dict[str, Any]:
+    samples, sr = decode_wav_mono(wav_bytes)
+    seconds = round(len(samples) / float(sr), 3) if sr > 0 else 0.0
+    char_count = max(1, len(text.strip()))
+    cps = round(char_count / max(seconds, 0.1), 2)
+    active_rms = _active_rms_dbfs(samples)
+    clipped_ratio = round(float(np.mean(np.abs(samples) >= CLIP_THRESHOLD)), 5) if len(samples) else 0.0
+    return {
+        "seconds": seconds,
+        "charsPerSecond": cps,
+        "medianF0Hz": round(float(median_f0_hz or 0.0), 1),
+        "activeRmsDbfs": active_rms,
+        "clippedRatio": clipped_ratio,
+        "sampleRate": sr,
+    }
+
+
+def get_punctuation_pause_ms(text: str) -> int:
+    trimmed = (text or "").strip()
+    if not trimmed:
+        return 300
+    last = trimmed[-1]
+    if last in ("။", ".", "?", "!"):
+        return 420
+    if last in ("၊", ",", ";", ":"):
+        return 260
+    return 320
+
+
+def measure_integrated_lufs(samples: np.ndarray, sample_rate: int) -> float:
+    """ITU-R BS.1770-4 K-weighted gated integrated LUFS."""
+    n = len(samples)
+    if n == 0 or sample_rate <= 0:
+        return float("-inf")
+
+    if sample_rate == 48_000:
+        k = _biquad_filter(
+            samples,
+            (1.53512485958697, -2.69169618940638, 1.19839281085285),
+            (1.0, -1.69065929318241, 0.73248077421585),
+        )
+        k = _biquad_filter(
+            k,
+            (1.0, -2.0, 1.0),
+            (1.0, -1.99004745483398, 0.99007225036621),
+        ).astype(np.float64)
+    else:
+        k = np.asarray(samples, dtype=np.float64)
+
+    block_samples = int(round(sample_rate * 0.4))
+    hop_samples = max(1, int(round(sample_rate * 0.1)))
+    if n < block_samples:
+        mean_sq = float(np.mean(k * k))
+        return (-0.691 + 10.0 * math.log10(mean_sq)) if mean_sq > 0.0 else float("-inf")
+
+    cs = np.concatenate(([0.0], np.cumsum(k * k)))
+    starts = np.arange(0, n - block_samples + 1, hop_samples)
+    mean_sqs = (cs[starts + block_samples] - cs[starts]) / float(block_samples)
+    valid = mean_sqs > 0.0
+    if not np.any(valid):
+        return float("-inf")
+
+    mean_sqs = mean_sqs[valid]
+    loudnesses = -0.691 + 10.0 * np.log10(mean_sqs)
+    abs_gated = mean_sqs[loudnesses > -70.0]
+    if abs_gated.size == 0:
+        return float("-inf")
+
+    rel_gate = -0.691 + 10.0 * math.log10(float(np.mean(abs_gated))) - 10.0
+    rel_gated = abs_gated[(-0.691 + 10.0 * np.log10(abs_gated)) > rel_gate]
+    if rel_gated.size == 0:
+        return float("-inf")
+
+    return -0.691 + 10.0 * math.log10(float(np.mean(rel_gated)))
+
+
+def _apply_gentle_opto_leveler(
+    samples: np.ndarray,
+    sample_rate: int,
+    ratio: float = 1.7,
+    knee_db: float = 4.0,
+    max_gr_db: float = 2.6,
+    attack_ms: float = 22.0,
+    release_ms: float = 220.0,
+) -> np.ndarray:
+    """
+    Stage 1: Gentle opto-style vocal leveler (slow 22ms attack preserves natural consonants,
+    smooth 220ms release prevents pumping). Softly tames only the loudest phrases by <= 2.6 dB.
+    """
+    n = len(samples)
+    if n < int(sample_rate * 0.25) or sample_rate <= 0:
+        return samples.astype(np.float32, copy=True)
+
+    active_rms = _active_rms_dbfs(samples)
+    if active_rms <= -50.0:
+        return samples.astype(np.float32, copy=True)
+
+    # Set threshold 2.5 dB above active speech RMS so normal speech passes 100% untouched
+    thresh_db = active_rms + 2.5
+    block = max(1, int(round(sample_rate * 0.010)))  # 10ms RMS detector
+    num_blocks = (n + block - 1) // block
+    pad = num_blocks * block - n
+    x = np.asarray(samples, dtype=np.float64)
+    padded = np.pad(x, (0, pad)) if pad else x
+    blk_rms = np.sqrt(np.mean(padded.reshape(num_blocks, block) ** 2, axis=1))
+    blk_db = 20.0 * np.log10(np.maximum(blk_rms, 1e-7))
+
+    # Soft-knee gain reduction computation (positive dB = reduction)
+    half_knee = knee_db * 0.5
+    target_gr = np.zeros(num_blocks, dtype=np.float64)
+    slope = 1.0 - (1.0 / max(1.01, ratio))
+    for i in range(num_blocks):
+        over = float(blk_db[i]) - thresh_db
+        if over <= -half_knee:
+            gr = 0.0
+        elif over >= half_knee:
+            gr = over * slope
+        else:
+            x_k = over + half_knee
+            gr = slope * (x_k * x_k) / (2.0 * knee_db)
+        target_gr[i] = min(max_gr_db, max(0.0, gr))
+
+    if float(np.max(target_gr)) < 0.05:
+        return samples.astype(np.float32, copy=True)
+
+    dt_ms = (block / float(sample_rate)) * 1000.0
+    att_c = 1.0 - math.exp(-dt_ms / max(1.0, attack_ms))
+    rel_c = 1.0 - math.exp(-dt_ms / max(10.0, release_ms))
+
+    smooth_gr = np.empty(num_blocks, dtype=np.float64)
+    cur = 0.0
+    for i in range(num_blocks):
+        t_gr = float(target_gr[i])
+        coeff = att_c if t_gr > cur else rel_c
+        cur += (t_gr - cur) * coeff
+        smooth_gr[i] = cur
+
+    gain_blocks = 10.0 ** (-smooth_gr / 20.0)
+    block_centers = (np.arange(num_blocks, dtype=np.float64) + 0.5) * block
+    sample_idx = np.arange(n, dtype=np.float64)
+    gain_curve = np.interp(sample_idx, block_centers, gain_blocks)
+    return (x * gain_curve).astype(np.float32)
+
+
+def _apply_transparent_lookahead_limiter(
+    samples: np.ndarray,
+    sample_rate: int,
+    ceiling_dbfs: float = MASTER_PEAK_TARGET_DBFS,
+    attack_ms: float = 4.5,
+    release_ms: float = 140.0,
+) -> np.ndarray:
+    """
+    Stage 2: Transparent broadcast lookahead gain-envelope limiter (zero harmonic distortion).
+    140ms smooth release keeps vocal tails natural with zero audible pumping.
+    """
+    n = len(samples)
+    if n == 0 or sample_rate <= 0:
+        return samples.astype(np.float32, copy=True)
+
+    ceiling = float(10.0 ** (ceiling_dbfs / 20.0))
+    x = np.asarray(samples, dtype=np.float64)
+    abs_x = np.abs(x)
+    if float(np.max(abs_x)) <= ceiling:
+        return x.astype(np.float32)
+
+    block = max(1, int(round(sample_rate * 0.001)))
+    num_blocks = (n + block - 1) // block
+    pad = num_blocks * block - n
+    padded = np.pad(abs_x, (0, pad)) if pad else abs_x
+    block_peaks = padded.reshape(num_blocks, block).max(axis=1)
+
+    if num_blocks >= 3:
+        held_peaks = np.maximum.reduce([
+            block_peaks,
+            np.concatenate(([block_peaks[0]], block_peaks[:-1])),
+            np.concatenate((block_peaks[1:], [block_peaks[-1]])),
+        ])
+    else:
+        held_peaks = block_peaks
+
+    req_gain = np.where(held_peaks > ceiling, ceiling / np.maximum(held_peaks, 1e-12), 1.0)
+
+    dt_ms = (block / float(sample_rate)) * 1000.0
+    att_coeff = 1.0 - math.exp(-dt_ms / max(0.5, attack_ms))
+    rel_coeff = 1.0 - math.exp(-dt_ms / max(5.0, release_ms))
+
+    g_back = np.empty(num_blocks, dtype=np.float64)
+    g = 1.0
+    for i in range(num_blocks - 1, -1, -1):
+        r = float(req_gain[i])
+        if r < g:
+            g = r
+        else:
+            g += (r - g) * att_coeff
+            if g > r:
+                g = r
+        g_back[i] = g
+
+    g_env = np.empty(num_blocks, dtype=np.float64)
+    g = 1.0
+    for i in range(num_blocks):
+        r = float(g_back[i])
+        if r < g:
+            g = r
+        else:
+            g += (r - g) * rel_coeff
+            if g > r:
+                g = r
+        g_env[i] = g
+
+    block_centers = (np.arange(num_blocks, dtype=np.float64) + 0.5) * block
+    sample_idx = np.arange(n, dtype=np.float64)
+    gain_curve = np.interp(sample_idx, block_centers, g_env)
+    out = x * gain_curve
+
+    final_peak = float(np.max(np.abs(out)))
+    if final_peak > ceiling:
+        out *= ceiling / final_peak
+
+    return out.astype(np.float32)
+
+
+def _normalize_master_peak(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    if len(samples) == 0:
+        return samples
+    peak = float(np.max(np.abs(samples)))
+    target_peak = 10.0 ** (MASTER_PEAK_TARGET_DBFS / 20.0)
+    out = samples.astype(np.float32, copy=True)
+    if peak > 1e-6:
+        gain = min(target_peak / peak, 10.0 ** (6.0 / 20.0))
+        if peak > target_peak or gain > 1.01:
+            out = (out * gain).astype(np.float32)
+    return _apply_edge_fades(out, sample_rate, fade_ms=MASTER_FADE_MS)
+
+
+def _master_loudness(samples: np.ndarray, sample_rate: int, loudness_target: str) -> np.ndarray:
+    """
+    2-Stage Natural Studio Voice Mastering:
+      1) Gentle opto vocal leveler (slow attack/release, preserves natural voice dynamics)
+      2) Headroom-respecting LUFS gain + transparent 140ms lookahead peak safety limiter
+         (caps speech limiter reduction to <= ~2.8 dB on 99% of speech so audio never pumps or sounds squashed)
+    """
+    if len(samples) == 0 or loudness_target == "raw":
+        return _normalize_master_peak(samples, sample_rate)
+
+    target_lufs = -14.0 if loudness_target == "youtube" else -16.0
+    leveled = _apply_gentle_opto_leveler(samples, sample_rate)
+    input_lufs = measure_integrated_lufs(leveled, sample_rate)
+    if not math.isfinite(input_lufs):
+        return _normalize_master_peak(leveled, sample_rate)
+
+    desired_gain_db = max(-12.0, min(10.0, target_lufs - input_lufs))
+
+    # Measure 99th-percentile 10ms speech peak so limiter never crushes natural dynamics
+    win = max(1, int(round(sample_rate * 0.010)))
+    n_blk = len(leveled) // win
+    if n_blk >= 10:
+        blk_peaks = np.max(np.abs(leveled[: n_blk * win].reshape(n_blk, win)), axis=1)
+        active_peaks = blk_peaks[blk_peaks > 0.02]
+        p99_peak = float(np.percentile(active_peaks, 99.0)) if active_peaks.size >= 10 else float(np.max(np.abs(leveled)))
+    else:
+        p99_peak = float(np.max(np.abs(leveled)))
+
+    p99_peak_db = 20.0 * math.log10(max(1e-7, p99_peak))
+    # Allow at most 2.4 dB of peak limiting on p99 speech peaks to guarantee natural, un-pumped voice tone
+    natural_gain_cap_db = (MASTER_PEAK_TARGET_DBFS - p99_peak_db) + 2.4
+    applied_gain_db = min(desired_gain_db, max(0.0, natural_gain_cap_db)) if desired_gain_db > 0 else desired_gain_db
+
+    scaled = leveled.astype(np.float64) * (10.0 ** (applied_gain_db / 20.0))
+    limited = _apply_transparent_lookahead_limiter(
+        scaled,
+        sample_rate,
+        ceiling_dbfs=MASTER_PEAK_TARGET_DBFS,
+        attack_ms=4.5,
+        release_ms=140.0,
+    )
+    return _apply_edge_fades(limited, sample_rate, fade_ms=MASTER_FADE_MS)
+
+
+def stitch_and_master_chunks(
+    chunk_items: List[Dict[str, Any]],
+    loudness_target: str = "youtube",
+) -> Tuple[bytes, bytes, List[Dict[str, Any]]]:
+    """
+    Each item in chunk_items: { "wav_bytes": bytes, "text": str, "speed": float, "pauseAfterMs": Optional[int] }
+    Returns (mastered_wav_bytes, raw_wav_bytes, timing_updates[{masteredSeconds, actualPauseAfterMs}])
+    """
+    if not chunk_items:
+        raise ValueError("No chunk audio available to stitch.")
+
+    decoded: List[Tuple[np.ndarray, int, Dict[str, Any]]] = []
+    target_sr = 0
+    for item in chunk_items:
+        samples, sr = decode_wav_mono(item["wav_bytes"])
+        if target_sr == 0:
+            target_sr = sr
+        elif sr != target_sr and len(samples) > 1:
+            new_len = max(1, int(round(len(samples) * (target_sr / float(sr)))))
+            x_old = np.linspace(0.0, 1.0, len(samples), dtype=np.float32)
+            x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+            samples = np.interp(x_new, x_old, samples).astype(np.float32)
+
+        cleaned = _clean_chunk_samples(samples, target_sr)
+        cleaned = _trim_silence_edges(cleaned, target_sr)
+        speed = clamp_chunk_speed(item.get("speed"))
+        if abs(speed - 1.0) >= 0.005:
+            cleaned = time_stretch_samples(cleaned, target_sr, speed)
+        cleaned = _apply_edge_fades(cleaned, target_sr, fade_ms=CHUNK_EDGE_FADE_MS)
+        decoded.append((cleaned, target_sr, item))
+
+    # Peak-safe chunk loudness matching toward median active RMS
+    rms_values = [_active_rms_dbfs(s) for s, _, _ in decoded]
+    peak_values = [_peak_dbfs(s) for s, _, _ in decoded]
+    valid_rms = [r for r in rms_values if r > -50.0]
+    median_rms = float(np.median(valid_rms)) if len(valid_rms) >= 2 else None
+
+    raw_pieces: List[np.ndarray] = []
+    matched_pieces: List[np.ndarray] = []
+    timings: List[Dict[str, Any]] = []
+
+    for idx, (samples, sr, item) in enumerate(decoded):
+        raw_pieces.append(samples)
+
+        chunk_rms = rms_values[idx]
+        chunk_peak = peak_values[idx]
+        if median_rms is not None and chunk_rms > -50.0 and chunk_peak > -80.0:
+            requested_db = max(
+                -CHUNK_LEVEL_MAX_ADJUSTMENT_DB,
+                min(CHUNK_LEVEL_MAX_ADJUSTMENT_DB, median_rms - chunk_rms),
+            )
+            peak_safe_db = MASTER_PEAK_TARGET_DBFS - chunk_peak
+            adjustment_db = min(requested_db, peak_safe_db)
+            if abs(adjustment_db) >= 0.1:
+                matched = (samples * float(10.0 ** (adjustment_db / 20.0))).astype(np.float32)
+            else:
+                matched = samples
+        else:
+            matched = samples
+        matched_pieces.append(matched)
+
+        is_last = idx == len(decoded) - 1
+        if is_last:
+            pause_ms = 0
+        else:
+            explicit_pause = item.get("pauseAfterMs")
+            pause_ms = (
+                int(explicit_pause)
+                if (explicit_pause is not None and int(explicit_pause) > 0)
+                else get_punctuation_pause_ms(str(item.get("text", "")))
+            )
+            pause_ms = max(60, min(5000, pause_ms))
+
+        timings.append(
+            {
+                "masteredSeconds": round(len(samples) / float(sr), 3),
+                "actualPauseAfterMs": pause_ms,
+            }
+        )
+
+        if pause_ms > 0:
+            silence = np.zeros(int(round(sr * pause_ms / 1000.0)), dtype=np.float32)
+            raw_pieces.append(silence)
+            matched_pieces.append(silence)
+
+    raw_full = np.concatenate(raw_pieces)
+    raw_peak = float(np.max(np.abs(raw_full))) if raw_full.size else 0.0
+    if raw_peak > 0.985:
+        raw_full = (raw_full * (0.985 / raw_peak)).astype(np.float32)
+
+    matched_full = np.concatenate(matched_pieces)
+    mastered_full = _master_loudness(matched_full, target_sr, loudness_target or "youtube")
+
+    return encode_pcm24_wav(mastered_full, target_sr), encode_pcm24_wav(raw_full, target_sr), timings

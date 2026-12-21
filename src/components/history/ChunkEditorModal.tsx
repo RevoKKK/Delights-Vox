@@ -149,7 +149,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
         const data = (await response.json()) as { available?: boolean; chunks?: ChunkItem[]; error?: string };
         if (cancelled) return;
         if (!response.ok || !data.available || !data.chunks?.length) {
-          setChunksError("Segment editing is available for jobs generated after the Step 4 upgrade.");
+          setChunksError("No saved audio segments were found for this project yet.");
           return;
         }
         setChunks(data.chunks);

@@ -5,7 +5,6 @@ import {
   Pause,
   Play,
   Save,
-  Settings,
   SlidersHorizontal,
   Trash2,
   UploadCloud,
@@ -18,8 +17,6 @@ import {
   type ProviderHealth,
   type ProviderHealthStatus
 } from "@/contexts/EngineStatusProvider";
-import { BurmeseLexiconModal } from "@/components/voiceover/BurmeseLexiconModal";
-import { EngineSelector } from "@/components/voiceover/EngineSelector";
 import { EMOTION_PRESETS } from "@/lib/script/emotion-tags";
 import { assessReferenceAudio } from "@/lib/audio/reference-audio-quality";
 import type {
@@ -70,7 +67,6 @@ interface VoiceSettingsProps {
   onProfileSelect: (id: string) => void;
   onProfileSave: (name: string, consent: boolean) => void;
   onProfileDelete: () => void;
-  onLexiconSaved: () => void;
 }
 
 const emotionOptions = EMOTION_PRESETS.filter((item) => item.category === "emotion");
@@ -116,8 +112,7 @@ export function VoiceSettings({
   onReferenceTextChange,
   onProfileSelect,
   onProfileSave,
-  onProfileDelete,
-  onLexiconSaved
+  onProfileDelete
 }: VoiceSettingsProps) {
   const { providerHealth } = useEngineStatus();
 
@@ -131,7 +126,6 @@ export function VoiceSettings({
 
   const [profileName, setProfileName] = useState("");
   const [profileConsent, setProfileConsent] = useState(false);
-  const [lexiconOpen, setLexiconOpen] = useState(false);
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Reference Audio Quick-Play
@@ -303,8 +297,6 @@ export function VoiceSettings({
       <div className="mt-5 grid gap-4">
         {isCloneProvider && (
           <div className="grid gap-4">
-            <EngineSelector />
-
             <div className="grid grid-cols-2 gap-1 rounded-xl border border-studio-border bg-studio-panelSoft/80 p-1">
               <button
                 type="button"
@@ -704,19 +696,6 @@ export function VoiceSettings({
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => setLexiconOpen(true)}
-        className="studio-soft-chip-bg mt-4 inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold text-studio-text transition hover:border-studio-accent/60"
-      >
-        <Settings size={14} className="text-studio-accent" /> Burmese Pronunciation Lexicon
-      </button>
-
-      <BurmeseLexiconModal
-        open={lexiconOpen}
-        onClose={() => setLexiconOpen(false)}
-        onLexiconSaved={onLexiconSaved}
-      />
     </section>
   );
 }
