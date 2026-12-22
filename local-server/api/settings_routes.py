@@ -125,6 +125,7 @@ def read_env_key(key: str) -> str:
 
 
 def write_env_key(key: str, value: str) -> None:
+    value = str(value or "").replace("\r", "").replace("\n", "").strip()
     lines: List[str] = []
     if ENV_LOCAL_PATH.exists():
         lines = ENV_LOCAL_PATH.read_text(encoding="utf-8").splitlines()
@@ -276,6 +277,39 @@ def put_burmese_lexicon(payload: LexiconSavePayload):
 def post_burmese_lexicon():
     merged = merge_starter_burmese_lexicon()
     return {"ok": True, **merged}
+
+
+class LexiconEntryUpsertPayload(BaseModel):
+    source: str
+    spoken: str
+    note: Optional[str] = ""
+
+
+@router.patch("/api/settings/burmese-lexicon/entry")
+def patch_burmese_lexicon_entry(payload: LexiconEntryUpsertPayload):
+    src = str(payload.source or "").strip()
+    spk = str(payload.spoken or "").strip()
+    note = str(payload.note or "").strip()[:160]
+    if not src or not spk or len(src) > 120 or len(spk) > 120:
+        raise HTTPException(status_code=400, detail="Source and spoken pronunciation are required (max 120 chars).")
+
+    lex = read_burmese_lexicon()
+    entries = list(lex.get("entries") or [])
+    src_lower = src.lower()
+    updated = False
+    new_entry = {"source": src, "spoken": spk, "note": note or "Added from Chunk Editor"}
+    for idx, item in enumerate(entries):
+        if str(item.get("source") or "").strip().lower() == src_lower:
+            entries[idx] = {**item, **new_entry}
+            updated = True
+            break
+    if not updated:
+        if len(entries) >= 500:
+            raise HTTPException(status_code=400, detail="Burmese lexicon limit reached (max 500 entries).")
+        entries.append(new_entry)
+
+    saved = save_burmese_lexicon(entries)
+    return {"ok": True, "updated": updated, "entry": new_entry, **saved}
 
 
 @router.get("/api/settings/gemini")

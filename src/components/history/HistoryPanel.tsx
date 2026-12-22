@@ -73,6 +73,21 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
   const rawProgress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const progress = Math.min(100, Math.max(0, rawProgress));
 
+  const playerId = `history-${jobId || "x"}-${filename}`;
+
+  useEffect(() => {
+    const onOtherPlay = (event: Event) => {
+      const detail = (event as CustomEvent<{ sourceId?: string }>).detail;
+      if (detail?.sourceId === playerId) return;
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      }
+    };
+    window.addEventListener("delights-vox-audio-play", onOtherPlay);
+    return () => window.removeEventListener("delights-vox-audio-play", onOtherPlay);
+  }, [playerId]);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !version) return;
@@ -88,6 +103,8 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
 
     if (audio.paused) {
       try {
+        if (audio.readyState === 0) { audio.load(); }
+        window.dispatchEvent(new CustomEvent("delights-vox-audio-play", { detail: { sourceId: playerId } }));
         await audio.play();
         setIsPlaying(true);
       } catch {
@@ -135,6 +152,7 @@ function HistoryAudioPlayer({ filename, version, jobId }: { filename: string; ve
   return (
     <div className="studio-control-bg rounded-xl border p-3.5">
       <audio
+        key={audioUrl}
         ref={audioRef}
         preload="metadata"
         src={audioUrl}
@@ -644,7 +662,7 @@ export function HistoryPanel({ jobs, deletingJobId, loadingJobId, onLoadProject,
                 {job.rawAudioFile && (
                   <>
                     <p className="text-xs font-medium text-studio-muted">Raw (un-mastered) — A/B</p>
-                    <HistoryAudioPlayer filename={job.rawAudioFile} jobId={job.id} />
+                    <HistoryAudioPlayer filename={job.rawAudioFile} version={jobAudioVersions[job.id]} jobId={job.id} />
                   </>
                 )}
               </div>

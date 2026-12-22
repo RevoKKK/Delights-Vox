@@ -65,6 +65,20 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
     }
   }, [result?.audioUrl]);
 
+  // Pause automatically if another player (History or Segment Studio) starts playing
+  useEffect(() => {
+    const onOtherPlay = (event: Event) => {
+      const detail = (event as CustomEvent<{ sourceId?: string }>).detail;
+      if (detail?.sourceId === "studio-preview") return;
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      }
+    };
+    window.addEventListener("delights-vox-audio-play", onOtherPlay);
+    return () => window.removeEventListener("delights-vox-audio-play", onOtherPlay);
+  }, []);
+
   // Apply playback rate live without pausing or resetting currentTime
   useEffect(() => {
     playbackRateRef.current = playbackRate;
@@ -80,7 +94,11 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
     if (!audio) return;
     if (audio.paused) {
       try {
+        if (audio.readyState === 0) {
+          audio.load();
+        }
         audio.playbackRate = playbackRate;
+        window.dispatchEvent(new CustomEvent("delights-vox-audio-play", { detail: { sourceId: "studio-preview" } }));
         await audio.play();
         setIsPlaying(true);
       } catch {
@@ -180,6 +198,7 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
           {/* Player Box */}
           <div className="studio-control-bg grid gap-3 rounded-xl border p-3.5">
             <audio
+              key={result.audioUrl}
               ref={audioRef}
               preload="metadata"
               src={result.audioUrl}

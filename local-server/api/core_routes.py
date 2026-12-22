@@ -419,14 +419,16 @@ def open_local_folder(payload: OpenFolderPayload):
         candidate = (PROJECTS_DIR / payload.projectFolder).resolve()
         if PROJECTS_DIR.resolve() not in candidate.parents:
             raise HTTPException(status_code=400, detail="Invalid project folder.")
+        if not candidate.is_dir():
+            raise HTTPException(status_code=404, detail="Project folder not found.")
         target = candidate
     elif payload.folderId:
         target = ALLOWED_FOLDERS.get(payload.folderId)
+        if target:
+            target.mkdir(parents=True, exist_ok=True)
 
-    if not target:
+    if not target or not target.is_dir():
         raise HTTPException(status_code=400, detail="Unknown local folder.")
-
-    target.mkdir(parents=True, exist_ok=True)
     cmd = "explorer.exe" if sys.platform == "win32" else ("open" if sys.platform == "darwin" else "xdg-open")
     subprocess.Popen([cmd, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"ok": True, "path": str(target)}

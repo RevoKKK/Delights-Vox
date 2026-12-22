@@ -109,6 +109,14 @@ def _cleanup_old_outputs(max_age_seconds: int = 900):
         pass
 
 
+def _resolve_runtime_device() -> Optional[str]:
+    req = DEVICE
+    if req == "cuda" and torch is not None and not torch.cuda.is_available():
+        print(f"{APP_TAG} CUDA requested but no CUDA GPU is available; falling back to CPU.", flush=True)
+        return "cpu"
+    return None if req == "auto" else req
+
+
 def _preload_and_warmup_background():
     """Load PyTorch, VoxCPM2, and warm GPU in the background so FastAPI responds instantly."""
     global model, _cached_device, _cached_sample_rate, _last_used_at
@@ -126,7 +134,7 @@ def _preload_and_warmup_background():
                 model = VoxCPM.from_pretrained(
                     MODEL,
                     load_denoiser=LOAD_DENOISER,
-                    device=None if DEVICE == "auto" else DEVICE,
+                    device=_resolve_runtime_device(),
                 )
                 _cached_device = str(model.tts_model.device)
                 _cached_sample_rate = int(model.tts_model.sample_rate)
@@ -170,7 +178,7 @@ def ensure_model_loaded():
         model = VoxCPM.from_pretrained(
             MODEL,
             load_denoiser=LOAD_DENOISER,
-            device=None if DEVICE == "auto" else DEVICE,
+            device=_resolve_runtime_device(),
         )
         _cached_device = str(model.tts_model.device)
         _cached_sample_rate = int(model.tts_model.sample_rate)
@@ -559,7 +567,7 @@ def _run_synthesis(
 
 
 # --- Standalone FastAPI app (Delights Vox Studio + Local GPU Engine) ---
-app = FastAPI(title="Delights Vox Studio", version="1.0.3")
+app = FastAPI(title="Delights Vox Studio", version="1.0.4")
 
 
 class ReferencePayload(BaseModel):

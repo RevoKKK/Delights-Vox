@@ -166,6 +166,7 @@ export default function Home() {
           }}
           onClose={() => setChunkModalOpen(false)}
           onMasterAudioUpdated={(jobId, version) => ws.refreshAudioPreviewVersion(jobId, version)}
+          onLexiconSaved={() => void ws.refreshNormalization()}
         />
       )}
 

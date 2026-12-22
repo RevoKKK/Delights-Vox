@@ -89,9 +89,16 @@ def _list_profiles_internal() -> List[Dict[str, Any]]:
     return profiles
 
 
-def get_voice_profile_with_audio(profile_id: str) -> Optional[Dict[str, Any]]:
+def _safe_profile_meta_path(profile_id: str) -> Path:
     _assert_profile_id(profile_id)
-    meta_path = PROFILES_DIR / f"{profile_id}.json"
+    candidate = (PROFILES_DIR / f"{profile_id}.json").resolve()
+    if PROFILES_DIR.resolve() not in candidate.parents:
+        raise HTTPException(status_code=400, detail="Invalid voice profile ID")
+    return candidate
+
+
+def get_voice_profile_with_audio(profile_id: str) -> Optional[Dict[str, Any]]:
+    meta_path = _safe_profile_meta_path(profile_id)
     if not meta_path.exists():
         return None
     record = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -223,8 +230,7 @@ def get_voice_profile(profile_id: str):
 
 @router.delete("/api/voice-profiles/{profile_id}")
 def delete_voice_profile(profile_id: str):
-    _assert_profile_id(profile_id)
-    meta_path = PROFILES_DIR / f"{profile_id}.json"
+    meta_path = _safe_profile_meta_path(profile_id)
     if not meta_path.exists():
         raise HTTPException(status_code=404, detail="Voice profile not found")
     try:

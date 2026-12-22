@@ -63,6 +63,7 @@ function buildHighlightedSegments(text: string, changes: BurmeseNormalizationCha
 
 export function NormalizationApprovalPanel({ result, loading, approved, onRefresh, onApprove, onOpenLexicon }: Props) {
   const [plainMode, setPlainMode] = useState(false);
+  const [showAllChanges, setShowAllChanges] = useState(false);
 
   const highlightedSegments = useMemo(() => {
     if (!result) return [];
@@ -151,8 +152,12 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
           )}
 
           {displayedChanges.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {displayedChanges.slice(0, 12).map((change, index) => (
+            <div
+              className={`flex flex-wrap gap-1.5 ${
+                showAllChanges ? "max-h-52 overflow-y-auto rounded-xl border border-studio-border/50 p-2" : ""
+              }`}
+            >
+              {(showAllChanges ? displayedChanges : displayedChanges.slice(0, 12)).map((change, index) => (
                 <span
                   key={`${change.source}-${index}`}
                   title={change.reason}
@@ -164,9 +169,13 @@ export function NormalizationApprovalPanel({ result, loading, approved, onRefres
                 </span>
               ))}
               {displayedChanges.length > 12 && (
-                <span className="px-1.5 py-0.5 text-[11px] text-studio-muted">
-                  +{displayedChanges.length - 12} more
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllChanges((prev) => !prev)}
+                  className="inline-flex items-center rounded-lg border border-studio-accent/40 bg-studio-accent/10 px-2 py-0.5 text-[11px] font-semibold text-studio-accent transition hover:bg-studio-accent hover:text-studio-accentContrast"
+                >
+                  {showAllChanges ? "Show less" : `+${displayedChanges.length - 12} more`}
+                </button>
               )}
             </div>
           )}

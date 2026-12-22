@@ -259,8 +259,11 @@ def _burmese_under_1000(n: int) -> str:
     if n < 100:
         return _burmese_under_100(n, True)
     hundreds, rem = divmod(n, 100)
-    return f"{MM_DIGITS[hundreds]}ရာ" if rem == 0 else f"{MM_DIGITS[hundreds]}ရာ့{_burmese_under_100(rem, False)}"
-
+    if rem == 0:
+        return f"{MM_DIGITS[hundreds]}ရာ"
+    if rem < 10 or rem % 10 == 0:
+        return f"{MM_DIGITS[hundreds]}ရာ့{_burmese_under_100(rem, False)}"
+    return f"{MM_DIGITS[hundreds]}ရာ{_burmese_under_100(rem, False)}"
 
 def integer_to_burmese_words(value: int) -> str:
     rounded = int(value)
@@ -308,18 +311,15 @@ def _burmese_year_words(year: int) -> str:
     if year == 2000:
         return "နှစ်ထောင်"
     if 2000 < year < 2010:
-        return f"နှစ်ထောင့် {MM_DIGITS[year - 2000]}"
-    if 2011 <= year <= 2019:
-        return f"နှစ်ထောင့်{_burmese_under_100(year - 2000, True)}"
+        return f"နှစ်ထောင့်{MM_DIGITS[year - 2000]}"
     if 2010 <= year <= 2099:
-        return f"နှစ်ထောင့် {_burmese_under_100(year - 2000, True)}"
+        return f"နှစ်ထောင့်{_burmese_under_100(year - 2000, True)}"
     hundreds = (year % 1000) // 100
     tail = year % 100
-    segments = ["တစ်ထောင့်", f"{MM_DIGITS[hundreds]}ရာ"]
+    parts = ["ထောင့်", f"{MM_DIGITS[hundreds]}ရာ"]
     if tail > 0:
-        segments.append(_burmese_under_100(tail, False))
-    return " ".join(segments)
-
+        parts.append(_burmese_under_100(tail, True))
+    return "".join(parts)
 
 def _burmese_digits_by_char(raw: str) -> str:
     ascii_str = burmese_digits_to_ascii(raw)
@@ -461,6 +461,21 @@ def convert_spoken_numbers(text: str) -> Dict[str, Any]:
         return f"{lead}ဆယ်"
 
     out = BURMESE_TEN_BEFORE_UNIT_RE.sub(_rep_mm_ten, out)
+
+    # 4.8. Burmese year (1900-2099) + ခုနှစ် -> no space inside year or before ခုနှစ်
+    def _rep_mm_year_suffix(m: re.Match) -> str:
+        raw = m.group(0)
+        year_digits = m.group(1)
+        numeric = int(burmese_digits_to_ascii(year_digits))
+        if not (1900 <= numeric <= 2099):
+            return raw
+        before = out[m.start() - 1] if m.start() > 0 else ""
+        lead = " " if _is_myanmar_char(before) else ""
+        spoken = f"{_burmese_year_words(numeric)}ခုနှစ်"
+        record(raw, spoken, "Year (Burmese)")
+        return f"{lead}{spoken}"
+
+    out = re.sub(r"(?<![၀-၉.,])([၁၂][၀-၉]{3})[ \t]*ခုနှစ်", _rep_mm_year_suffix, out)
 
     # 5. Burmese numbers
     def _rep_mm_num(m: re.Match) -> str:

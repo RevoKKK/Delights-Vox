@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .burmese_and_ai_routes import router as burmese_ai_router
 from .core_routes import router as core_router
-from .history_and_generation_routes import router as history_gen_router
+from .history_and_generation_routes import recover_stuck_generating_jobs, router as history_gen_router
 from .paths import STATIC_OUT_DIR
 from .settings_routes import router as settings_router
 from .voice_profile_routes import router as voice_profile_router
@@ -61,6 +61,11 @@ def mount_delights_vox_api(app: FastAPI) -> None:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
+        path = request.url.path or "/"
+        is_hashed_asset = path.startswith("/_next/static/chunks/") or path.startswith("/_next/static/media/")
+        if not is_hashed_asset and not path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
         return response
 
     @app.exception_handler(HTTPException)
@@ -89,6 +94,10 @@ def mount_delights_vox_api(app: FastAPI) -> None:
     app.include_router(voice_profile_router)
     app.include_router(burmese_ai_router)
     app.include_router(history_gen_router)
+    try:
+        recover_stuck_generating_jobs()
+    except Exception:
+        pass
 
     if STATIC_OUT_DIR.exists():
         app.mount("/", StaticFiles(directory=str(STATIC_OUT_DIR), html=True), name="static_ui")

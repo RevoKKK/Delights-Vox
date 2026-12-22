@@ -22,6 +22,8 @@ from .audio_dsp import (
     MAX_CHUNK_SPEED,
     MIN_CHUNK_SPEED,
     clamp_chunk_speed,
+    compute_timbre_fingerprint,
+    timbre_cosine_distance,
     decode_wav_mono,
     encode_pcm24_wav,
     measure_wav_metrics,
@@ -73,6 +75,11 @@ SEVERE_PITCH_DRIFT_SEMITONES = 3.2
 EXPRESSIVE_MAX_LEVEL_DELTA_DB = 6.5
 PITCH_EXEMPT_EMOTIONS = {"whisper", "shouting"}
 PACE_EXEMPT_EMOTIONS = {"rushed", "slow", "whisper", "shouting"}
+TIMBRE_EXEMPT_EMOTIONS = {"whisper", "shouting"}
+SOFT_CFG_EMOTIONS = {"whisper", "soft", "sad", "tender", "fearful", "angry", "shouting", "excited", "dramatic"}
+CONSISTENCY_MAX_TIMBRE_DIST = 0.24
+EXPRESSIVE_MAX_TIMBRE_DIST = 0.30
+SEVERE_TIMBRE_DRIFT_DIST = 0.36
 
 _CANCEL_EVENTS: Dict[str, threading.Event] = {}
 _SYNTH_CALLBACK: Optional[Callable[..., Any]] = None
@@ -270,6 +277,12 @@ def _take_stats(chunk_text: str, wav_bytes: bytes, median_f0_hz: float = 0.0) ->
     text_len = _count_spoken_units(strip_inline_emotion_tags(chunk_text))
     secs = float(m["seconds"])
     cps = (text_len / secs) if secs > 0 else float("inf")
+    timbre_vec: List[float] = []
+    try:
+        smp, sr = decode_wav_mono(wav_bytes)
+        timbre_vec = compute_timbre_fingerprint(smp, sr)
+    except Exception:
+        timbre_vec = []
     return {
         "charsPerSecond": cps,
         "activeRmsDbfs": float(m["activeRmsDbfs"]),
@@ -277,7 +290,28 @@ def _take_stats(chunk_text: str, wav_bytes: bytes, median_f0_hz: float = 0.0) ->
         "seconds": secs,
         "clippedRatio": float(m["clippedRatio"]),
         "textLength": text_len,
+        "timbreVec": timbre_vec,
     }
+
+
+def _effective_emotion_cfg(base_cfg: float, emotion: str) -> float:
+    emo = normalize_voice_emotion(emotion)
+    if emo in SOFT_CFG_EMOTIONS:
+        return round(max(1.65, float(base_cfg) - 0.15), 2)
+    return round(float(base_cfg), 2)
+
+
+def _resolve_anchor_timbre(baseline: List[Dict[str, Any]], reference_timbre: Optional[List[float]]) -> List[float]:
+    valid = [b["timbreVec"] for b in baseline if isinstance(b.get("timbreVec"), list) and len(b["timbreVec"]) > 0]
+    ref_ok = isinstance(reference_timbre, list) and len(reference_timbre) > 0
+    if valid:
+        dim = len(valid[0])
+        same_dim = [v for v in valid if len(v) == dim]
+        mean_vec = [sum(v[i] for v in same_dim) / len(same_dim) for i in range(dim)]
+        if ref_ok and len(reference_timbre) == dim:
+            return [0.65 * mean_vec[i] + 0.35 * reference_timbre[i] for i in range(dim)]
+        return mean_vec
+    return list(reference_timbre) if ref_ok else []
 
 
 def _is_severe_badcase(stats: Dict[str, Any]) -> bool:
@@ -709,6 +743,26 @@ def _get_job(job_id: str) -> Optional[Dict[str, Any]]:
     return job
 
 
+def recover_stuck_generating_jobs() -> int:
+    """Mark orphaned 'generating' jobs left behind after an unexpected app exit as resumable 'failed'."""
+    recovered = 0
+    for job in _list_jobs(100):
+        jid = job.get("id")
+        if job.get("status") == "generating" and jid and jid not in _CANCEL_EVENTS:
+            _save_job_record(
+                {
+                    **job,
+                    "status": "failed",
+                    "progressMessage": "Interrupted when app closed. Click Resume to continue from saved segments.",
+                    "content": "Interrupted when app closed. Click Resume to continue from saved segments.",
+                }
+            )
+            recovered += 1
+    if recovered > 0:
+        print(f"[delights-local] Recovered {recovered} interrupted generating job(s) on startup.", flush=True)
+    return recovered
+
+
 def _list_jobs(limit: int = 20) -> List[Dict[str, Any]]:
     ensure_data_dirs()
     jobs: List[Dict[str, Any]] = []
@@ -747,6 +801,26 @@ def _list_jobs(limit: int = 20) -> List[Dict[str, Any]]:
 
 def _build_chunk_take_filename(chunk_index: int, take_id: int) -> str:
     return f"chunk-{chunk_index:04d}-take-{take_id}.wav"
+
+
+def _allocate_chunk_take_filename(job_id: str, chunk_index: int, take_id: int, manifest: Dict[str, Any]) -> str:
+    used: set[str] = set()
+    for ch in manifest.get("chunks") or []:
+        if ch.get("file"):
+            used.add(str(ch["file"]))
+        for t in ch.get("takeHistory") or []:
+            if t.get("file"):
+                used.add(str(t["file"]))
+    cand_id = max(1, int(take_id))
+    while True:
+        fname = _build_chunk_take_filename(chunk_index, cand_id)
+        try:
+            exists_disk = _resolve_chunk_wav_path(job_id, fname).exists()
+        except Exception:
+            exists_disk = False
+        if fname not in used and not exists_disk:
+            return fname
+        cand_id += 1
 
 
 def _read_chunk_manifest(job_id: str) -> Optional[Dict[str, Any]]:
@@ -1019,6 +1093,13 @@ def _run_generation_worker(
         stitch_inputs: List[Dict[str, Any]] = []
         neutral_baseline_stats: List[Dict[str, Any]] = []
         reference_median_f0_hz = 0.0
+        reference_timbre: List[float] = []
+        if ref_bytes:
+            try:
+                _ref_smp, _ref_sr = decode_wav_mono(ref_bytes)
+                reference_timbre = compute_timbre_fingerprint(_ref_smp, _ref_sr)
+            except Exception:
+                reference_timbre = []
 
         manifest: Dict[str, Any] = {
             "jobId": job_id,
@@ -1038,6 +1119,7 @@ def _run_generation_worker(
             "referenceFile": saved_ref_file,
             "referenceFilename": ref_filename,
             "referenceMimeType": ref_mime,
+            "referenceText": (ref_text or "").strip() or None,
             "chunks": saved_chunks,
             "updatedAt": _local_iso_string(),
         }
@@ -1153,15 +1235,21 @@ def _run_generation_worker(
                 if cancel_evt.is_set():
                     raise InterruptedError("Generation stopped by user.")
                 t_seed = _alternate_take_seed(consistency_seed, attempt_idx)
+                eff_ref_text = (
+                    (ref_text or "").strip()
+                    if (ref_audio_b64 and chunk_emotion == "neutral" and not has_native_tag)
+                    else ""
+                )
+                eff_cfg = _effective_emotion_cfg(cfg_val, chunk_emotion)
                 w_bytes, meta = _invoke_synth(
                     text=formatted_text,
                     control=control_str,
                     ref_audio_b64=ref_audio_b64,
                     ref_ext=ref_ext,
-                    ref_text="",
+                    ref_text=eff_ref_text,
                     speed=1.0,
                     seed=t_seed,
-                    cfg=cfg_val,
+                    cfg=eff_cfg,
                     steps=steps,
                     denoise=denoise,
                     normalize=eff_normalize,
@@ -1176,10 +1264,10 @@ def _run_generation_worker(
 
             best_wav, best_stats, best_seed = _produce_take(0)
             best_score = _consistency_score(
-                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion
+                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
             )
             max_retries = _outlier_max_retries(
-                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion
+                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
             )
 
             for attempt in range(1, max_retries + 1):
@@ -1194,13 +1282,13 @@ def _run_generation_worker(
                 )
                 cand_wav, cand_stats, cand_seed = _produce_take(attempt)
                 cand_score = _consistency_score(
-                    cand_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion
+                    cand_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
                 )
                 if cand_score < best_score:
                     best_wav, best_stats, best_seed = cand_wav, cand_stats, cand_seed
                     best_score = cand_score
                     if not _is_consistency_outlier(
-                        best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion
+                        best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
                     ):
                         break
 
@@ -1863,6 +1951,7 @@ class RegenerateChunkPayload(BaseModel):
     emotion: Optional[str] = None
     vocalizations: Optional[List[str]] = None
     seedOffset: Optional[int] = 1
+    skipRestitch: Optional[bool] = False
 
 
 @router.post("/api/history/{job_id}/chunks/{chunk_index}/regenerate")
@@ -1908,15 +1997,21 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
         formatted_text, has_native_tag = format_text_with_voxcpm2_vocalizations(seg["text"], leading_vocalizations=lead_v)
         eff_norm = False if has_native_tag else bool(manifest.get("normalizeText", True))
         sub_seed = next_seed + sub_idx if next_seed > 0 else 0
+        eff_ref_text = (
+            str(manifest.get("referenceText") or "").strip()
+            if (ref_audio_b64 and next_emotion == "neutral" and not has_native_tag)
+            else ""
+        )
+        eff_cfg = _effective_emotion_cfg(float(manifest.get("cloneStrength") or 2.0), next_emotion)
         w_bytes, meta = _invoke_synth(
             text=formatted_text,
             control=control_str,
             ref_audio_b64=ref_audio_b64,
             ref_ext=ref_ext,
-            ref_text="",
+            ref_text=eff_ref_text,
             speed=1.0,
             seed=sub_seed,
-            cfg=float(manifest.get("cloneStrength") or 2.0),
+            cfg=eff_cfg,
             steps=int(manifest.get("inferenceTimesteps") or 20),
             denoise=bool(manifest.get("denoiseReference", False)),
             normalize=eff_norm,
@@ -1943,7 +2038,7 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
         wav_bytes = encode_pcm24_wav(np.concatenate(pieces), sr_out)
         median_f0 = (sum(sub_f0s) / len(sub_f0s)) if sub_f0s else 0.0
 
-    take_file = _build_chunk_take_filename(chunk_index, next_take_id)
+    take_file = _allocate_chunk_take_filename(job_id, chunk_index, next_take_id, manifest)
     _atomic_write_bytes(_resolve_chunk_wav_path(job_id, take_file), wav_bytes)
 
     stats = _take_stats(spoken_only_text if has_inline_pause else next_text, wav_bytes, median_f0)
@@ -1978,7 +2073,10 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
     entry["clippedRatio"] = take_entry["clippedRatio"]
 
     _prune_chunk_takes(job_id, entry)
-    _restitch_project_from_manifest(job_id, manifest)
+    if body.skipRestitch:
+        _write_chunk_manifest(job_id, manifest)
+    else:
+        _restitch_project_from_manifest(job_id, manifest)
 
     return {
         "ok": True,
@@ -1986,6 +2084,238 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
         "audioFile": manifest.get("audioFile"),
         "updatedAt": manifest.get("updatedAt"),
         "chunk": entry,
+        "chunks": manifest["chunks"],
+    }
+
+
+def _synthesize_manifest_segment(
+    job_id: str,
+    manifest: Dict[str, Any],
+    chunk_index: int,
+    text: str,
+    emotion: str,
+    vocalizations: List[str],
+    seed: int,
+    pause_after_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    ref_audio_b64, _, ref_fname = _read_manifest_reference_b64(job_id, manifest)
+    ref_ext = Path(ref_fname or "reference.wav").suffix.lower() or ".wav"
+    base_speed = clamp_chunk_speed(manifest.get("speed"))
+    norm_emotion = normalize_voice_emotion(emotion)
+    emotion_ctrl = build_emotion_control_prompt(norm_emotion, base_speed, manifest.get("styleIntensity") or "subtle")
+    voice_desc = (manifest.get("voiceDescription") or "").strip()
+    control_str = ", ".join(p for p in (voice_desc, emotion_ctrl) if p) if (not ref_audio_b64 and voice_desc) else emotion_ctrl
+
+    has_inline_pause, leading_ms, sub_segments, spoken_only_text = _parse_inline_pause_segments(text)
+    if has_inline_pause and not sub_segments:
+        raise HTTPException(status_code=400, detail="Segment must include spoken text in addition to [pause ...] tags.")
+    if not has_inline_pause:
+        sub_segments = [{"text": text, "pauseAfterMs": 0}]
+
+    import numpy as np
+
+    sub_wavs: List[bytes] = []
+    sub_f0s: List[float] = []
+    for sub_idx, seg in enumerate(sub_segments):
+        lead_v = vocalizations if sub_idx == 0 else []
+        formatted_text, has_native_tag = format_text_with_voxcpm2_vocalizations(seg["text"], leading_vocalizations=lead_v)
+        eff_norm = False if has_native_tag else bool(manifest.get("normalizeText", True))
+        eff_ref_text = (
+            str(manifest.get("referenceText") or "").strip()
+            if (ref_audio_b64 and norm_emotion == "neutral" and not has_native_tag)
+            else ""
+        )
+        eff_cfg = _effective_emotion_cfg(float(manifest.get("cloneStrength") or 2.0), norm_emotion)
+        sub_seed = seed + sub_idx if seed > 0 else 0
+        w_bytes, meta = _invoke_synth(
+            text=formatted_text,
+            control=control_str,
+            ref_audio_b64=ref_audio_b64,
+            ref_ext=ref_ext,
+            ref_text=eff_ref_text,
+            speed=1.0,
+            seed=sub_seed,
+            cfg=eff_cfg,
+            steps=int(manifest.get("inferenceTimesteps") or 20),
+            denoise=bool(manifest.get("denoiseReference", False)),
+            normalize=eff_norm,
+        )
+        sub_wavs.append(w_bytes)
+        f0 = float(meta.get("median_f0_hz") or meta.get("medianF0Hz") or 0.0)
+        if f0 > 0:
+            sub_f0s.append(f0)
+
+    if len(sub_wavs) == 1 and leading_ms == 0 and sub_segments[0]["pauseAfterMs"] == 0:
+        wav_bytes = sub_wavs[0]
+        median_f0 = sub_f0s[0] if sub_f0s else 0.0
+    else:
+        pieces = []
+        sr_out = 48000
+        for s_idx, wb in enumerate(sub_wavs):
+            samples, sr_out = decode_wav_mono(wb)
+            if s_idx == 0 and leading_ms > 0:
+                pieces.append(np.zeros(int(round(sr_out * leading_ms / 1000.0)), dtype=np.float32))
+            pieces.append(samples)
+            p_ms = int(sub_segments[s_idx]["pauseAfterMs"] or 0)
+            if p_ms > 0:
+                pieces.append(np.zeros(int(round(sr_out * p_ms / 1000.0)), dtype=np.float32))
+        wav_bytes = encode_pcm24_wav(np.concatenate(pieces), sr_out)
+        median_f0 = (sum(sub_f0s) / len(sub_f0s)) if sub_f0s else 0.0
+
+    take_file = _allocate_chunk_take_filename(job_id, chunk_index, 1, manifest)
+    _atomic_write_bytes(_resolve_chunk_wav_path(job_id, take_file), wav_bytes)
+    stats = _take_stats(spoken_only_text if has_inline_pause else text, wav_bytes, median_f0)
+
+    take_entry: Dict[str, Any] = {
+        "id": 1,
+        "file": take_file,
+        "text": text,
+        "emotion": norm_emotion,
+        "vocalizations": vocalizations or None,
+        "seed": seed,
+        "seconds": round(float(stats["seconds"]), 3),
+        "charsPerSecond": round(float(stats["charsPerSecond"]), 2),
+        "medianF0Hz": round(float(stats["medianF0Hz"]), 1),
+        "activeRmsDbfs": round(float(stats["activeRmsDbfs"]), 2),
+        "clippedRatio": float(stats.get("clippedRatio") or 0.0),
+        "createdAt": _local_iso_string(),
+    }
+    return {
+        "index": chunk_index,
+        "text": text,
+        "file": take_file,
+        "emotion": norm_emotion,
+        "vocalizations": vocalizations or None,
+        "pauseAfterMs": pause_after_ms,
+        "speed": 1.0,
+        "seed": seed,
+        "takes": 1,
+        "activeTakeId": 1,
+        "takeHistory": [take_entry],
+        "seconds": take_entry["seconds"],
+        "charsPerSecond": take_entry["charsPerSecond"],
+        "medianF0Hz": take_entry["medianF0Hz"],
+        "activeRmsDbfs": take_entry["activeRmsDbfs"],
+        "clippedRatio": take_entry["clippedRatio"],
+    }
+
+
+def _sync_job_chunk_counts(job_id: str, count: int) -> None:
+    job = _get_job(job_id)
+    if job:
+        _save_job_record({**job, "totalChunks": count, "completedChunks": count if job.get("status") == "completed" else min(int(job.get("completedChunks") or 0), count)})
+
+
+class SplitChunkPayload(BaseModel):
+    leftText: str
+    rightText: str
+    emotion: Optional[str] = None
+    vocalizations: Optional[List[str]] = None
+
+
+@router.post("/api/history/{job_id}/chunks/{chunk_index}/split")
+def api_split_chunk(job_id: str, chunk_index: int, payload: SplitChunkPayload):
+    if chunk_index < 0:
+        raise HTTPException(status_code=400, detail="Invalid chunk index.")
+    manifest = _read_chunk_manifest(job_id)
+    chunks = (manifest or {}).get("chunks") or []
+    if not manifest or chunk_index >= len(chunks):
+        raise HTTPException(status_code=404, detail="Chunk manifest not found.")
+
+    left_text = (payload.leftText or "").strip()
+    right_text = (payload.rightText or "").strip()
+    if not left_text or not right_text:
+        raise HTTPException(status_code=400, detail="Both left and right split segments must be non-empty.")
+    if len(left_text) > 1000 or len(right_text) > 1000:
+        raise HTTPException(status_code=400, detail="Each split segment must be 1,000 characters or fewer.")
+
+    entry = chunks[chunk_index]
+    emo = normalize_voice_emotion(payload.emotion or entry.get("emotion") or manifest.get("emotion"))
+    valid_vocs = [v for item in (payload.vocalizations or entry.get("vocalizations") or []) if (v := parse_voice_vocalization(item))][:3]
+    base_seed = int(manifest.get("consistencySeed") or 42)
+
+    left_entry = _synthesize_manifest_segment(
+        job_id, manifest, chunk_index, left_text, emo, valid_vocs, _alternate_take_seed(base_seed, chunk_index + 3), pause_after_ms=None
+    )
+    # Register left_entry temporarily so right_entry allocator never reuses its filename
+    chunks[chunk_index] = left_entry
+    right_entry = _synthesize_manifest_segment(
+        job_id, manifest, chunk_index + 1, right_text, emo, [], _alternate_take_seed(base_seed, chunk_index + 7), pause_after_ms=entry.get("pauseAfterMs")
+    )
+    chunks.insert(chunk_index + 1, right_entry)
+
+    for idx, ch in enumerate(chunks):
+        ch["index"] = idx
+    manifest["chunks"] = chunks
+    manifest["checkpointKey"] = None
+
+    _restitch_project_from_manifest(job_id, manifest)
+    _sync_job_chunk_counts(job_id, len(chunks))
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "splitIndex": chunk_index,
+        "audioFile": manifest.get("audioFile"),
+        "updatedAt": manifest.get("updatedAt"),
+        "chunks": manifest["chunks"],
+    }
+
+
+class MergeChunkPayload(BaseModel):
+    text: Optional[str] = None
+    emotion: Optional[str] = None
+    vocalizations: Optional[List[str]] = None
+
+
+@router.post("/api/history/{job_id}/chunks/{chunk_index}/merge-next")
+def api_merge_chunk_next(job_id: str, chunk_index: int, payload: Optional[MergeChunkPayload] = None):
+    if chunk_index < 0:
+        raise HTTPException(status_code=400, detail="Invalid chunk index.")
+    manifest = _read_chunk_manifest(job_id)
+    chunks = (manifest or {}).get("chunks") or []
+    if not manifest or chunk_index + 1 >= len(chunks):
+        raise HTTPException(status_code=400, detail="No next segment available to merge.")
+
+    body = payload or MergeChunkPayload()
+    left_entry = chunks[chunk_index]
+    right_entry = chunks[chunk_index + 1]
+    merged_text = (
+        body.text.strip()
+        if isinstance(body.text, str) and body.text.strip()
+        else f"{str(left_entry.get('text', '')).strip()} {str(right_entry.get('text', '')).strip()}".strip()
+    )
+    if not merged_text or len(merged_text) > 1000:
+        raise HTTPException(status_code=400, detail="Merged segment text must be between 1 and 1,000 characters.")
+
+    emo = normalize_voice_emotion(body.emotion or left_entry.get("emotion") or manifest.get("emotion"))
+    valid_vocs = [v for item in (body.vocalizations or left_entry.get("vocalizations") or []) if (v := parse_voice_vocalization(item))][:3]
+    base_seed = int(manifest.get("consistencySeed") or 42)
+
+    merged_entry = _synthesize_manifest_segment(
+        job_id,
+        manifest,
+        chunk_index,
+        merged_text,
+        emo,
+        valid_vocs,
+        _alternate_take_seed(base_seed, chunk_index + 11),
+        pause_after_ms=right_entry.get("pauseAfterMs"),
+    )
+
+    chunks[chunk_index : chunk_index + 2] = [merged_entry]
+    for idx, ch in enumerate(chunks):
+        ch["index"] = idx
+    manifest["chunks"] = chunks
+    manifest["checkpointKey"] = None
+
+    _restitch_project_from_manifest(job_id, manifest)
+    _sync_job_chunk_counts(job_id, len(chunks))
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "mergedIndex": chunk_index,
+        "audioFile": manifest.get("audioFile"),
+        "updatedAt": manifest.get("updatedAt"),
         "chunks": manifest["chunks"],
     }
 

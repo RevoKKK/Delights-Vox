@@ -6,9 +6,10 @@ import numpy as np
 import soundfile as sf
 
 try:
-    from scipy.signal import lfilter as _scipy_lfilter
+    from scipy.signal import lfilter as _scipy_lfilter, resample_poly as _scipy_resample_poly
 except Exception:
     _scipy_lfilter = None
+    _scipy_resample_poly = None
 
 MIN_CHUNK_SPEED = 0.8
 MAX_CHUNK_SPEED = 1.25
@@ -454,6 +455,165 @@ def _apply_transparent_lookahead_limiter(
     return out.astype(np.float32)
 
 
+def compute_timbre_fingerprint(samples: np.ndarray, sample_rate: int, n_mels: int = 24) -> List[float]:
+    """Fast numpy-only 24-band Log-Mel spectral envelope over active speech frames (JSON-safe list)."""
+    if samples is None or len(samples) < 512 or sample_rate <= 0:
+        return []
+    x = np.asarray(samples, dtype=np.float32)
+    win = max(256, int(round(sample_rate * 0.025)))
+    hop = max(128, win // 2)
+    if len(x) < win:
+        return []
+    n_fft = 1 << (win - 1).bit_length()
+    n_frames = 1 + (len(x) - win) // hop
+    if n_frames <= 0:
+        return []
+    # Cap analyzed frames to keep runtime < 5ms even on long clips
+    step = max(1, n_frames // 200)
+    idx = np.arange(0, n_frames, step)
+    starts = idx * hop
+    frames = np.stack([x[s : s + win] for s in starts], axis=0)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    peak_rms = float(np.max(rms)) if rms.size else 0.0
+    if peak_rms <= 1e-6:
+        return []
+    active = frames[rms >= max(peak_rms * 0.12, 10.0 ** (-42.0 / 20.0))]
+    if active.shape[0] < 3:
+        active = frames
+
+    window = np.hanning(win).astype(np.float32)
+    power = np.abs(np.fft.rfft(active * window[None, :], n=n_fft, axis=1)) ** 2
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+
+    def _hz_to_mel(hz: float) -> float:
+        return 2595.0 * math.log10(1.0 + hz / 700.0)
+
+    def _mel_to_hz(mel: float) -> float:
+        return 700.0 * (10.0 ** (mel / 2595.0) - 1.0)
+
+    f_lo = 120.0
+    f_hi = min(6800.0, sample_rate * 0.45)
+    if f_hi <= f_lo + 200.0:
+        return []
+    mel_pts = np.linspace(_hz_to_mel(f_lo), _hz_to_mel(f_hi), n_mels + 2)
+    hz_pts = np.array([_mel_to_hz(float(m)) for m in mel_pts], dtype=np.float32)
+
+    fb = np.zeros((n_mels, len(freqs)), dtype=np.float32)
+    for m in range(n_mels):
+        left, center, right = hz_pts[m], hz_pts[m + 1], hz_pts[m + 2]
+        up = (freqs - left) / max(1e-6, center - left)
+        down = (right - freqs) / max(1e-6, right - center)
+        fb[m] = np.maximum(0.0, np.minimum(up, down))
+
+    mel_spec = np.matmul(power, fb.T) + 1e-8
+    log_mel = np.log(mel_spec)
+    # Subtract per-frame mean to make fingerprint invariant to loudness changes
+    log_mel = log_mel - np.mean(log_mel, axis=1, keepdims=True)
+    vec = np.mean(log_mel, axis=0)
+    norm = float(np.linalg.norm(vec))
+    if not math.isfinite(norm) or norm < 1e-6:
+        return []
+    vec = vec / norm
+    return [round(float(v), 4) for v in vec]
+
+
+def timbre_cosine_distance(vec_a: Optional[List[float]], vec_b: Optional[List[float]]) -> float:
+    """Cosine distance in [0, 2] between two normalized timbre fingerprints (0 = identical timbre)."""
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    a = np.asarray(vec_a, dtype=np.float32)
+    b = np.asarray(vec_b, dtype=np.float32)
+    na = float(np.linalg.norm(a))
+    nb = float(np.linalg.norm(b))
+    if na < 1e-6 or nb < 1e-6:
+        return 0.0
+    sim = float(np.dot(a, b) / (na * nb))
+    return max(0.0, min(2.0, 1.0 - sim))
+
+
+def _apply_gentle_deesser(
+    samples: np.ndarray,
+    sample_rate: int,
+    max_reduction_db: float = 3.5,
+) -> np.ndarray:
+    """Split-band dynamic de-esser targeting Burmese sibilance (5.5-8.5 kHz) without dulling speech."""
+    if len(samples) < 512 or sample_rate < 20000:
+        return samples
+    # 2nd-order constant-skirt bandpass centered at 6.8 kHz, Q=2.0 (~5.3-8.6 kHz)
+    fc = min(6800.0, sample_rate * 0.35)
+    w0 = 2.0 * math.pi * fc / float(sample_rate)
+    alpha = math.sin(w0) / (2.0 * 2.0)
+    cos_w0 = math.cos(w0)
+    a0 = 1.0 + alpha
+    b = (alpha / a0, 0.0, -alpha / a0)
+    a = (1.0, (-2.0 * cos_w0) / a0, (1.0 - alpha) / a0)
+
+    sib_band = _biquad_filter(samples.astype(np.float32, copy=False), b, a)
+    block = max(1, int(round(sample_rate * 0.008)))  # 8ms envelope
+    n_blk = (len(samples) + block - 1) // block
+    pad_len = n_blk * block - len(samples)
+    full_pad = np.pad(samples, (0, pad_len)).reshape(n_blk, block)
+    sib_pad = np.pad(sib_band, (0, pad_len)).reshape(n_blk, block)
+
+    full_rms = np.sqrt(np.mean(full_pad * full_pad, axis=1) + 1e-12)
+    sib_rms = np.sqrt(np.mean(sib_pad * sib_pad, axis=1) + 1e-12)
+    active_full = full_rms[full_rms > 0.01]
+    if active_full.size < 5:
+        return samples
+
+    # Trigger only when sibilant band dominates relative to active speech energy
+    ratio = sib_rms / (full_rms + 1e-5)
+    sib_thresh_abs = float(np.percentile(active_full, 55.0)) * 0.14
+    gain_blk = np.ones(n_blk, dtype=np.float32)
+    min_gain = float(10.0 ** (-max_reduction_db / 20.0))
+
+    for i in range(n_blk):
+        if sib_rms[i] > sib_thresh_abs and ratio[i] > 0.24:
+            excess = (ratio[i] - 0.24) / 0.30
+            red_db = min(max_reduction_db, excess * max_reduction_db)
+            gain_blk[i] = max(min_gain, float(10.0 ** (-red_db / 20.0)))
+
+    # Smooth gain envelope (fast attack, gentle release) to prevent clicks
+    sm = np.empty_like(gain_blk)
+    cur = 1.0
+    for i in range(n_blk):
+        target = float(gain_blk[i])
+        coeff = 0.45 if target < cur else 0.18
+        cur += (target - cur) * coeff
+        sm[i] = cur
+
+    x_blk = (np.arange(n_blk, dtype=np.float32) + 0.5) * block
+    x_smp = np.arange(len(samples), dtype=np.float32)
+    gain_smp = np.interp(x_smp, x_blk, sm).astype(np.float32)
+    # Subtract only the attenuated excess of the sibilant band
+    return (samples - sib_band * (1.0 - gain_smp)).astype(np.float32)
+
+
+def _generate_comfort_pause(num_samples: int, sample_rate: int, seed: int = 0) -> np.ndarray:
+    """Ultra-subtle -78 dBFS warm comfort floor for mastered pauses so headphones never hear dead-zero clicks."""
+    if num_samples <= 0:
+        return np.zeros(0, dtype=np.float32)
+    rng = np.random.default_rng(1337 + seed)
+    white = rng.standard_normal(num_samples).astype(np.float32)
+    # One-pole LPF ~350 Hz for soft room warmth
+    rc = 1.0 / (2.0 * math.pi * 350.0)
+    dt = 1.0 / float(max(8000, sample_rate))
+    alpha = dt / (rc + dt)
+    if _scipy_lfilter is not None:
+        warm = _scipy_lfilter([alpha], [1.0, -(1.0 - alpha)], white).astype(np.float32)
+    else:
+        warm = white * 0.25
+    rms = float(np.sqrt(np.mean(warm * warm))) + 1e-9
+    target_rms = float(10.0 ** (-78.0 / 20.0))
+    floor = warm * (target_rms / rms)
+    fade = min(int(sample_rate * 0.015), num_samples // 3)
+    if fade > 1:
+        ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(fade, dtype=np.float32) / float(fade)))
+        floor[:fade] *= ramp
+        floor[-fade:] *= ramp[::-1]
+    return floor.astype(np.float32)
+
+
 def _normalize_master_peak(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     if len(samples) == 0:
         return samples
@@ -529,10 +689,14 @@ def stitch_and_master_chunks(
         if target_sr == 0:
             target_sr = sr
         elif sr != target_sr and len(samples) > 1:
-            new_len = max(1, int(round(len(samples) * (target_sr / float(sr)))))
-            x_old = np.linspace(0.0, 1.0, len(samples), dtype=np.float32)
-            x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
-            samples = np.interp(x_new, x_old, samples).astype(np.float32)
+            if _scipy_resample_poly is not None:
+                g = math.gcd(int(target_sr), int(sr))
+                samples = _scipy_resample_poly(samples, int(target_sr) // g, int(sr) // g).astype(np.float32)
+            else:
+                new_len = max(1, int(round(len(samples) * (target_sr / float(sr)))))
+                x_old = np.linspace(0.0, 1.0, len(samples), dtype=np.float32)
+                x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+                samples = np.interp(x_new, x_old, samples).astype(np.float32)
 
         cleaned = _clean_chunk_samples(samples, target_sr)
         cleaned = _trim_silence_edges(cleaned, target_sr)
