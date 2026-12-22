@@ -9,7 +9,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Version-v1.0.4-818CF8?style=for-the-badge" alt="Version v1.0.4" />
-    <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0F172A?style=for-the-badge" alt="Windows, macOS, Linux" />
+    <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0F172A?style=for-the-badge" alt="Windows, mac, Linux" />
     <img src="https://img.shields.io/badge/Engine-VoxCPM2%20Local-4F46E5?style=for-the-badge" alt="VoxCPM2 Local" />
     <img src="https://img.shields.io/badge/Stack-Python%20FastAPI%20%2B%20Static%20UI%20%2B%20WebView2-1E293B?style=for-the-badge" alt="Tech Stack" />
     <img src="https://img.shields.io/badge/License-Apache%202.0-10B981?style=for-the-badge" alt="Apache 2.0 License" />
