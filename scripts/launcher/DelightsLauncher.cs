@@ -614,7 +614,12 @@ namespace DelightsLauncher
                     !uri.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase) &&
                     !uri.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase))
                 {
-                    try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+                    Uri parsedExternalUri;
+                    if (Uri.TryCreate(uri, UriKind.Absolute, out parsedExternalUri) &&
+                        (parsedExternalUri.Scheme == Uri.UriSchemeHttp || parsedExternalUri.Scheme == Uri.UriSchemeHttps))
+                    {
+                        try { Process.Start(new ProcessStartInfo(parsedExternalUri.AbsoluteUri) { UseShellExecute = true }); } catch { }
+                    }
                 }
             };
 

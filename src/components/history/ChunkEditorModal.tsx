@@ -438,6 +438,25 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated }: ChunkEd
   const medianCps = medianValue(baselinePool.map((c) => c.charsPerSecond).filter((v) => v > 0));
   const medianF0 = medianValue(baselinePool.map((c) => c.medianF0Hz).filter((v) => v > 0));
   const modalBusy = regeneratingIndex !== null || switchingKey !== null || applyingSpeedIndex !== null || applyingPauseIndex !== null;
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (openCuePickerIndex !== null || openPausePickerIndex !== null) {
+        event.preventDefault();
+        setOpenCuePickerIndex(null);
+        setOpenPausePickerIndex(null);
+        return;
+      }
+      if (!modalBusy) {
+        event.preventDefault();
+        stopChunkPlayback();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [modalBusy, openCuePickerIndex, openPausePickerIndex, stopChunkPlayback, onClose]);
   const isChunkFlagged = (chunk: ChunkItem) => {
     if (chunk.qaWarning) return true;
     const expressive = isExpressiveChunk(chunk);

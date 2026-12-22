@@ -92,6 +92,33 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
     }
   }
 
+  const togglePlaybackRef = useRef(togglePlayback);
+  togglePlaybackRef.current = togglePlayback;
+
+  // Press Space outside inputs, buttons, and modal dialogs to toggle Master WAV playback
+  useEffect(() => {
+    if (!result?.audioUrl) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName) ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      void togglePlaybackRef.current();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [result?.audioUrl]);
+
   function seek(value: number) {
     const audio = audioRef.current;
     if (!audio || duration <= 0) return;
