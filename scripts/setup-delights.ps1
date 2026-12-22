@@ -32,20 +32,65 @@ function Refresh-SessionPath {
     $env:Path    = "$machinePath;$userPath"
 }
 
+function Invoke-NativeCapture([string]$ExePath, [string[]]$Arguments) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $lines = @(& $ExePath @Arguments 2>$null)
+        return @{
+            ExitCode = $LASTEXITCODE
+            Lines    = $lines
+        }
+    } catch {
+        return @{
+            ExitCode = -1
+            Lines    = @()
+        }
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Invoke-NativeLive([string]$ExePath, [string[]]$Arguments) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $ExePath @Arguments
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Test-PythonCandidate([string]$ExePath) {
+    if (-not $ExePath -or -not (Test-Path $ExePath)) { return $null }
+    if ($ExePath -like "*WindowsApps*") { return $null }
+
+    $res = Invoke-NativeCapture $ExePath @("-c", "import sys; v=sys.version_info; print(v[0], v[1], v[2], 64 if sys.maxsize>2**32 else 32)")
+    if ($res.ExitCode -ne 0 -or $res.Lines.Count -eq 0) { return $null }
+
+    $raw = ([string]$res.Lines[0]).Trim()
+    $parts = $raw -split "\s+"
+    if ($parts.Count -lt 4) { return $null }
+    $ver = "$($parts[0]).$($parts[1]).$($parts[2])"
+    $bits = $parts[3]
+    if ($ver -match "^3\.(10|11|12)\." -and $bits -eq "64") {
+        return @{ Version = $ver; Executable = $ExePath }
+    }
+    return $null
+}
+
 function Find-SupportedPython {
     # 1. Windows py launcher (prefer 3.12 -> 3.11 -> 3.10)
     $pyLauncher = Get-Command "py" -ErrorAction SilentlyContinue
     if ($pyLauncher) {
         foreach ($minor in @("3.12", "3.11", "3.10")) {
-            try {
-                $exe = (& $pyLauncher.Source "-$minor" -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
-                if ($LASTEXITCODE -eq 0 -and $exe -and (Test-Path $exe.Trim())) {
-                    $ver = (& $exe.Trim() -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null | Select-Object -First 1)
-                    if ($LASTEXITCODE -eq 0 -and $ver -match "^3\.(10|11|12)\.") {
-                        return @{ Version = $ver.Trim(); Executable = $exe.Trim() }
-                    }
-                }
-            } catch {}
+            $res = Invoke-NativeCapture $pyLauncher.Source @("-$minor", "-c", "import sys; print(sys.executable)")
+            if ($res.ExitCode -eq 0 -and $res.Lines.Count -gt 0) {
+                $exe = ([string]$res.Lines[0]).Trim()
+                $found = Test-PythonCandidate $exe
+                if ($found) { return $found }
+            }
         }
     }
 
@@ -56,20 +101,17 @@ function Find-SupportedPython {
         "$env:LocalAppData\Programs\Python\Python310\python.exe",
         "$env:ProgramFiles\Python312\python.exe",
         "$env:ProgramFiles\Python311\python.exe",
-        "$env:ProgramFiles\Python310\python.exe"
+        "$env:ProgramFiles\Python310\python.exe",
+        "C:\Python312\python.exe",
+        "C:\Python311\python.exe",
+        "C:\Python310\python.exe"
     )
     $pathPy = Get-Command "python" -ErrorAction SilentlyContinue
     if ($pathPy) { $candidates += $pathPy.Source }
 
     foreach ($exe in ($candidates | Select-Object -Unique)) {
-        if (-not $exe -or -not (Test-Path $exe)) { continue }
-        if ($exe -like "*WindowsApps*") { continue }
-        try {
-            $ver = (& $exe -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null | Select-Object -First 1)
-            if ($LASTEXITCODE -eq 0 -and $ver -match "^3\.(10|11|12)\.") {
-                return @{ Version = $ver.Trim(); Executable = $exe }
-            }
-        } catch {}
+        $found = Test-PythonCandidate $exe
+        if ($found) { return $found }
     }
 
     return $null
@@ -115,55 +157,53 @@ function Detect-NvidiaCuda {
         }
     }
 
-    try {
-        $banner = (& $nvidiaSmi 2>$null) -join "`n"
-        if ($LASTEXITCODE -ne 0 -or -not $banner) {
-            return @{ HasGpu = $false; HasNvidiaHw = [bool]$wmiNvidia; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
-        }
-
-        $cudaMajor = 0
-        $cudaMinor = 0
-        $cudaText  = ""
-        if ($banner -match "CUDA Version:\s*(\d+)\.(\d+)") {
-            $cudaMajor = [int]$Matches[1]
-            $cudaMinor = [int]$Matches[2]
-            $cudaText  = "$cudaMajor.$cudaMinor"
-        }
-
-        $gpuLine = (& $nvidiaSmi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-        $gpuName = if ($wmiNvidia) { [string]$wmiNvidia.Name } else { "NVIDIA GPU" }
-        $driver  = ""
-        $vramMb  = 0
-        if ($gpuLine) {
-            $cols = $gpuLine.Split(",")
-            if ($cols.Count -ge 1 -and $cols[0].Trim()) { $gpuName = $cols[0].Trim() }
-            if ($cols.Count -ge 2) { $driver  = $cols[1].Trim() }
-            if ($cols.Count -ge 3) { [void][int]::TryParse($cols[2].Trim(), [ref]$vramMb) }
-        }
-
-        # Fallback: if nvidia-smi banner did not print CUDA Version, infer max CUDA from NVIDIA driver major version
-        if ($cudaMajor -eq 0 -and $driver -match "^(\d+)") {
-            $drvMajor = [int]$Matches[1]
-            if     ($drvMajor -ge 570) { $cudaMajor = 12; $cudaMinor = 8 }
-            elseif ($drvMajor -ge 560) { $cudaMajor = 12; $cudaMinor = 6 }
-            elseif ($drvMajor -ge 550) { $cudaMajor = 12; $cudaMinor = 4 }
-            elseif ($drvMajor -ge 530) { $cudaMajor = 12; $cudaMinor = 1 }
-            elseif ($drvMajor -ge 520) { $cudaMajor = 11; $cudaMinor = 8 }
-            if ($cudaMajor -gt 0) { $cudaText = "$cudaMajor.$cudaMinor (from driver $driver)" }
-        }
-
-        return @{
-            HasGpu        = $true
-            HasNvidiaHw   = $true
-            GpuName       = $gpuName
-            DriverVersion = $driver
-            VramMb        = $vramMb
-            CudaMajor     = $cudaMajor
-            CudaMinor     = $cudaMinor
-            CudaText      = $cudaText
-        }
-    } catch {
+    $bannerRes = Invoke-NativeCapture $nvidiaSmi @()
+    $banner = ($bannerRes.Lines -join "`n")
+    if ($bannerRes.ExitCode -ne 0 -or -not $banner) {
         return @{ HasGpu = $false; HasNvidiaHw = [bool]$wmiNvidia; GpuName = ""; DriverVersion = ""; VramMb = 0; CudaMajor = 0; CudaMinor = 0; CudaText = "" }
+    }
+
+    $cudaMajor = 0
+    $cudaMinor = 0
+    $cudaText  = ""
+    # Supports both "CUDA Version: 12.6" and newer driver "CUDA UMD Version: 13.5"
+    if ($banner -match "CUDA(?:\s+\w+)*\s+Version:\s*(\d+)\.(\d+)") {
+        $cudaMajor = [int]$Matches[1]
+        $cudaMinor = [int]$Matches[2]
+        $cudaText  = "$cudaMajor.$cudaMinor"
+    }
+
+    $gpuRes = Invoke-NativeCapture $nvidiaSmi @("--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits")
+    $gpuName = if ($wmiNvidia) { [string]$wmiNvidia.Name } else { "NVIDIA GPU" }
+    $driver  = ""
+    $vramMb  = 0
+    if ($gpuRes.ExitCode -eq 0 -and $gpuRes.Lines.Count -gt 0) {
+        $cols = ([string]$gpuRes.Lines[0]).Split(",")
+        if ($cols.Count -ge 1 -and $cols[0].Trim()) { $gpuName = $cols[0].Trim() }
+        if ($cols.Count -ge 2) { $driver  = $cols[1].Trim() }
+        if ($cols.Count -ge 3) { [void][int]::TryParse($cols[2].Trim(), [ref]$vramMb) }
+    }
+
+    # Fallback: infer max CUDA from NVIDIA driver major version if banner omits it
+    if ($cudaMajor -eq 0 -and $driver -match "^(\d+)") {
+        $drvMajor = [int]$Matches[1]
+        if     ($drvMajor -ge 570) { $cudaMajor = 12; $cudaMinor = 8 }
+        elseif ($drvMajor -ge 560) { $cudaMajor = 12; $cudaMinor = 6 }
+        elseif ($drvMajor -ge 550) { $cudaMajor = 12; $cudaMinor = 4 }
+        elseif ($drvMajor -ge 530) { $cudaMajor = 12; $cudaMinor = 1 }
+        elseif ($drvMajor -ge 520) { $cudaMajor = 11; $cudaMinor = 8 }
+        if ($cudaMajor -gt 0) { $cudaText = "$cudaMajor.$cudaMinor (from driver $driver)" }
+    }
+
+    return @{
+        HasGpu        = $true
+        HasNvidiaHw   = $true
+        GpuName       = $gpuName
+        DriverVersion = $driver
+        VramMb        = $vramMb
+        CudaMajor     = $cudaMajor
+        CudaMinor     = $cudaMinor
+        CudaText      = $cudaText
     }
 }
 
@@ -208,27 +248,27 @@ function Try-WingetInstall($PackageId, $DisplayName) {
     $winget = Get-Command "winget" -ErrorAction SilentlyContinue
     if (-not $winget) { return $false }
     Write-Info "Installing $DisplayName automatically via winget..."
-    & $winget.Source install --id $PackageId -e --accept-source-agreements --accept-package-agreements
+    $code = Invoke-NativeLive $winget.Source @("install", "--id", $PackageId, "-e", "--accept-source-agreements", "--accept-package-agreements")
     Refresh-SessionPath
-    return ($LASTEXITCODE -eq 0)
+    return ($code -eq 0)
 }
 
 # ------------------------------------------------------------------
-# 1. Check Python 3.10 - 3.12
+# 1. Check Python 3.10 - 3.12 (64-bit)
 # ------------------------------------------------------------------
-Write-Step "1/4 Checking Python 3.10 - 3.12"
+Write-Step "1/4 Checking Python 3.10 - 3.12 (64-bit)"
 $pyInfo = Find-SupportedPython
 if (-not $pyInfo) {
-    Write-Warn "Python 3.10 - 3.12 not found. Attempting automatic installation of Python 3.12..."
+    Write-Warn "64-bit Python 3.10 - 3.12 not found. Attempting automatic installation of Python 3.12..."
     [void](Try-WingetInstall "Python.Python.3.12" "Python 3.12")
     $pyInfo = Find-SupportedPython
 }
 if (-not $pyInfo) {
-    Write-Err "Python 3.10 - 3.12 is required (Python 3.13+ is not supported by VoxCPM2)."
-    Write-Info "Download Python 3.12 from https://www.python.org/downloads/ and re-run Delights-Vox.exe --setup."
+    Write-Err "64-bit Python 3.10 - 3.12 is required (Python 3.13+ is not supported by VoxCPM2)."
+    Write-Info "Download Python 3.12 (64-bit) from https://www.python.org/downloads/ and re-run Delights-Vox.exe --setup."
     exit 1
 }
-Write-Ok "Python $($pyInfo.Version) found at $($pyInfo.Executable)"
+Write-Ok "Python $($pyInfo.Version) (64-bit) found at $($pyInfo.Executable)"
 
 # ------------------------------------------------------------------
 # 2. Detect PC Hardware (NVIDIA GPU & CUDA Compatibility)
@@ -260,8 +300,9 @@ if ($RecreateVenv -and (Test-Path $VenvDir)) {
 }
 
 if (Test-Path $venvPython) {
-    $venvVer = (& $venvPython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $venvVer -notmatch "^3\.(10|11|12)$") {
+    $venvRes = Invoke-NativeCapture $venvPython @("-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+    $venvVer = if ($venvRes.Lines.Count -gt 0) { ([string]$venvRes.Lines[0]).Trim() } else { "" }
+    if ($venvRes.ExitCode -ne 0 -or $venvVer -notmatch "^3\.(10|11|12)$") {
         Write-Warn "Existing venv uses unsupported/broken Python ($venvVer). Recreating..."
         Remove-Item -Recurse -Force $VenvDir
     }
@@ -269,8 +310,8 @@ if (Test-Path $venvPython) {
 
 if (-not (Test-Path $venvPython)) {
     Write-Info "Creating Python virtual environment at $VenvDir..."
-    & $pyInfo.Executable -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) {
+    $code = Invoke-NativeLive $pyInfo.Executable @("-m", "venv", $VenvDir)
+    if ($code -ne 0 -or -not (Test-Path $venvPython)) {
         Write-Err "Failed to create Python virtual environment."
         exit 1
     }
@@ -278,8 +319,7 @@ if (-not (Test-Path $venvPython)) {
 Write-Ok "Virtual environment ready."
 
 Write-Info "Upgrading pip, setuptools, and wheel..."
-& $venvPython -m pip install --upgrade pip setuptools wheel
-if ($LASTEXITCODE -ne 0) {
+if ((Invoke-NativeLive $venvPython @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel")) -ne 0) {
     Write-Err "Failed to upgrade pip."
     exit 1
 }
@@ -288,8 +328,8 @@ if ($LASTEXITCODE -ne 0) {
 $activePlan = $null
 foreach ($plan in $torchPlans) {
     Write-Info "Installing PyTorch + torchaudio ($($plan.Label) from $($plan.IndexUrl))..."
-    & $venvPython -m pip install --upgrade --force-reinstall torch torchaudio --index-url $plan.IndexUrl
-    if ($LASTEXITCODE -eq 0) {
+    $code = Invoke-NativeLive $venvPython @("-m", "pip", "install", "--upgrade", "--force-reinstall", "torch", "torchaudio", "--index-url", $plan.IndexUrl)
+    if ($code -eq 0) {
         $activePlan = $plan
         break
     }
@@ -304,19 +344,19 @@ Write-Ok "PyTorch installed using $($activePlan.Label)."
 # Lock exact installed torch/torchaudio versions in a constraints file so requirements.txt NEVER overwrites CUDA torch with CPU PyPI torch
 $constraintsFile = Join-Path $env:TEMP "delights-vox-torch-constraints-$PID.txt"
 try {
-    $lockLines = & $venvPython -c "import torch, torchaudio; print(f'torch=={torch.__version__}'); print(f'torchaudio=={torchaudio.__version__}')"
-    if ($LASTEXITCODE -eq 0 -and $lockLines) {
-        Set-Content -Path $constraintsFile -Value ($lockLines -join "`r`n") -Encoding ASCII
+    $lockRes = Invoke-NativeCapture $venvPython @("-c", "import torch, torchaudio; print(f'torch=={torch.__version__}'); print(f'torchaudio=={torchaudio.__version__}')")
+    if ($lockRes.ExitCode -eq 0 -and $lockRes.Lines.Count -gt 0) {
+        [System.IO.File]::WriteAllText($constraintsFile, ($lockRes.Lines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
         Write-Info "Installing local-server/requirements.txt (locking $($activePlan.Label) PyTorch build)..."
-        & $venvPython -m pip install -r $ReqFile -c $constraintsFile --extra-index-url $activePlan.IndexUrl
-        if ($LASTEXITCODE -ne 0) {
+        $reqCode = Invoke-NativeLive $venvPython @("-m", "pip", "install", "-r", $ReqFile, "-c", $constraintsFile, "--extra-index-url", $activePlan.IndexUrl)
+        if ($reqCode -ne 0) {
             Write-Warn "Constrained install hit a version mismatch; retrying requirements without strict lock and restoring CUDA wheel after..."
-            & $venvPython -m pip install -r $ReqFile --extra-index-url $activePlan.IndexUrl
+            $reqCode = Invoke-NativeLive $venvPython @("-m", "pip", "install", "-r", $ReqFile, "--extra-index-url", $activePlan.IndexUrl)
         }
     } else {
-        & $venvPython -m pip install -r $ReqFile --extra-index-url $activePlan.IndexUrl
+        $reqCode = Invoke-NativeLive $venvPython @("-m", "pip", "install", "-r", $ReqFile, "--extra-index-url", $activePlan.IndexUrl)
     }
-    if ($LASTEXITCODE -ne 0) {
+    if ($reqCode -ne 0) {
         Write-Err "Failed to install local-server/requirements.txt."
         exit 1
     }
@@ -325,14 +365,10 @@ try {
 }
 
 Write-Info "Verifying PyTorch, CUDA, SciPy & VoxCPM2 imports..."
-$verifyScript = @"
-import torch, torchaudio, voxcpm, fastapi, uvicorn, soundfile, numpy, scipy
-cuda_ok = torch.cuda.is_available()
-gpu_name = torch.cuda.get_device_name(0) if cuda_ok else "none"
-print(f"torch={torch.__version__} | cuda_build={torch.version.cuda} | cuda_available={cuda_ok} | gpu={gpu_name} | scipy={scipy.__version__}")
-"@
-$verifyOut = & $venvPython -c $verifyScript
-if ($LASTEXITCODE -ne 0) {
+$verifyScript = "import torch, torchaudio, voxcpm, fastapi, uvicorn, soundfile, numpy, scipy; ok=torch.cuda.is_available(); gpu=torch.cuda.get_device_name(0) if ok else 'none'; print(f'torch={torch.__version__} | cuda_build={torch.version.cuda} | cuda_available={ok} | gpu={gpu} | scipy={scipy.__version__}')"
+$verifyRes = Invoke-NativeCapture $venvPython @("-c", $verifyScript)
+$verifyOut = ($verifyRes.Lines -join " ").Trim()
+if ($verifyRes.ExitCode -ne 0 -or -not $verifyOut) {
     Write-Err "Python dependency verification failed."
     exit 1
 }
@@ -341,8 +377,9 @@ Write-Ok $verifyOut
 # Safety net: if a CUDA PC somehow ended up with a non-CUDA torch wheel, restore it immediately
 if ($activePlan.Device -eq "cuda" -and ($verifyOut -match "cuda_build=None" -or $verifyOut -match "cuda_available=False")) {
     Write-Warn "CUDA wheel was overwritten or inactive during dependency resolution. Force-restoring $($activePlan.Label) wheel..."
-    & $venvPython -m pip install --force-reinstall --no-deps torch torchaudio --index-url $activePlan.IndexUrl
-    $verifyOut = & $venvPython -c $verifyScript
+    [void](Invoke-NativeLive $venvPython @("-m", "pip", "install", "--force-reinstall", "--no-deps", "torch", "torchaudio", "--index-url", $activePlan.IndexUrl))
+    $verifyRes = Invoke-NativeCapture $venvPython @("-c", $verifyScript)
+    $verifyOut = ($verifyRes.Lines -join " ").Trim()
     Write-Ok $verifyOut
     if ($verifyOut -match "cuda_available=False") {
         Write-Warn "CUDA is still inactive after restoring $($activePlan.Label). Please update your NVIDIA driver and re-run setup."
@@ -351,13 +388,10 @@ if ($activePlan.Device -eq "cuda" -and ($verifyOut -match "cuda_build=None" -or 
 
 $finalDevice = if ($verifyOut -match "cuda_available=True") { "cuda" } else { "cpu" }
 
-# Create .env.local if missing (never overwrite existing user settings/keys)
+# Create .env.local as UTF-8 (no BOM) if missing — never overwrite existing user settings/keys
 if (-not (Test-Path $EnvLocal)) {
-    $envLines = @(
-        "VOXCPM2_BASE_URL=http://127.0.0.1:7860",
-        "VOXCPM_DEVICE=$finalDevice"
-    )
-    Set-Content -Path $EnvLocal -Value ($envLines -join "`r`n") -Encoding UTF8
+    $envContent = "VOXCPM2_BASE_URL=http://127.0.0.1:7860`r`nVOXCPM_DEVICE=$finalDevice`r`n"
+    [System.IO.File]::WriteAllText($EnvLocal, $envContent, (New-Object System.Text.UTF8Encoding($false)))
     Write-Ok "Created .env.local (VOXCPM_DEVICE=$finalDevice)."
 } else {
     Write-Info "Keeping existing .env.local unchanged."
@@ -380,14 +414,14 @@ if ((Test-Path $StaticOut) -and (-not $RebuildUi)) {
         Write-Err "Node.js 20+ is required to build the UI because out\index.html is missing."
         exit 1
     }
+    $npmCmd = Get-Command "npm.cmd" -ErrorAction SilentlyContinue
+    $npmExe = if ($npmCmd) { $npmCmd.Source } else { "npm" }
     Push-Location $RepoRoot
     try {
         Write-Info "Installing Node.js build dependencies..."
-        & npm install
-        if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+        if ((Invoke-NativeLive $npmExe @("install")) -ne 0) { throw "npm install failed." }
         Write-Info "Exporting static Studio UI (out/)..."
-        & npm run build
-        if ($LASTEXITCODE -ne 0) { throw "npm run build failed." }
+        if ((Invoke-NativeLive $npmExe @("run", "build")) -ne 0) { throw "npm run build failed." }
         $dotNext = Join-Path $RepoRoot ".next"
         if (Test-Path $dotNext) { Remove-Item -Recurse -Force $dotNext -ErrorAction SilentlyContinue }
         Write-Ok "Static Studio UI built successfully."

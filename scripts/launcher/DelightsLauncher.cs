@@ -22,8 +22,8 @@ namespace DelightsLauncher
     internal enum SetupChoice
     {
         Cancel,
-        FastOnline,
-        FullLocalGpu
+        AutoDetect,
+        CpuOnly
     }
 
     internal static class NativeWin32
@@ -288,7 +288,7 @@ namespace DelightsLauncher
             startBtn.Cursor = Cursors.Hand;
             startBtn.Click += delegate(object sender, EventArgs e)
             {
-                SelectedChoice = rbFull.Checked ? SetupChoice.FullLocalGpu : SetupChoice.FastOnline;
+                SelectedChoice = rbFull.Checked ? SetupChoice.CpuOnly : SetupChoice.AutoDetect;
                 CreateShortcuts = chkShortcut.Checked;
                 DialogResult = DialogResult.OK;
                 Close();
@@ -309,6 +309,8 @@ namespace DelightsLauncher
             card.Cursor = Cursors.Hand;
 
             RadioButton rb = new RadioButton();
+            rb.AutoCheck = false;
+            rb.TabStop = false;
             rb.Text = heading;
             rb.Checked = isDefault;
             rb.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
@@ -316,15 +318,6 @@ namespace DelightsLauncher
             rb.Location = new Point(16, 12);
             rb.Size = new Size(460, 24);
             rb.Cursor = Cursors.Hand;
-            rb.CheckedChanged += delegate(object sender, EventArgs e)
-            {
-                if (rb.Checked)
-                {
-                    if (rb == rbFast && rbFull != null) rbFull.Checked = false;
-                    if (rb == rbFull && rbFast != null) rbFast.Checked = false;
-                    RefreshCardStyles();
-                }
-            };
             card.Controls.Add(rb);
 
             Label desc = new Label();
@@ -336,7 +329,13 @@ namespace DelightsLauncher
             desc.Cursor = Cursors.Hand;
             card.Controls.Add(desc);
 
-            EventHandler selectHandler = delegate(object sender, EventArgs e) { rb.Checked = true; };
+            EventHandler selectHandler = delegate(object sender, EventArgs e)
+            {
+                if (rbFast != null) rbFast.Checked = (rb == rbFast);
+                if (rbFull != null) rbFull.Checked = (rb == rbFull);
+                RefreshCardStyles();
+            };
+            rb.Click += selectHandler;
             card.Click += selectHandler;
             desc.Click += selectHandler;
 
@@ -1312,7 +1311,7 @@ namespace DelightsLauncher
                         createShortcuts = form.CreateShortcuts;
                     }
 
-                    string modeArg = choice == SetupChoice.FullLocalGpu ? "Cpu" : "Auto";
+                    string modeArg = choice == SetupChoice.CpuOnly ? "Cpu" : "Auto";
                     string shortcutArg = createShortcuts ? " -CreateShortcut" : "";
                     string psArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + setupRunner + "\" -Mode " + modeArg + shortcutArg;
 
