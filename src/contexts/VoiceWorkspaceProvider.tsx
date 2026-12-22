@@ -155,7 +155,6 @@ interface VoiceWorkspaceContextValue {
   isBurmeseScript: boolean;
   scriptError: string;
   isGenerating: boolean;
-  isOnlineBackend: boolean;
   referenceRequirementError: string;
   generateDisabled: boolean;
   capabilityDisabled: boolean;
@@ -671,7 +670,6 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const engineReady = providerHealth?.ok === true;
-  const isOnlineBackend = providerHealth?.backend === "huggingface-space";
 
   const scriptError = useMemo(() => {
     const trimmed = script.trim();
@@ -832,9 +830,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
   const disabledReason =
     scriptError ||
     (!engineReady
-      ? isOnlineBackend
-        ? "Connect a reachable Hugging Face VoxCPM2 Space before generating audio."
-        : "Start the local Delights Vox engine before generating audio."
+      ? "Start the local Delights Vox engine before generating audio."
       : "") ||
     referenceRequirementError ||
     (referenceQualityReport?.status === "block"
@@ -893,7 +889,6 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     isBurmeseScript,
     scriptError,
     isGenerating,
-    isOnlineBackend,
     referenceRequirementError,
     generateDisabled,
     capabilityDisabled,

@@ -134,7 +134,7 @@ export default function Home() {
             disabled={ws.generateDisabled || ws.capabilityDisabled}
             loading={ws.isGenerating}
             disabledReason={ws.disabledReason}
-            engineLabel={ws.isOnlineBackend ? "Generate Online Audio" : "Generate Local Audio"}
+            engineLabel="Generate Local Audio"
             onClick={() => void ws.generateAudio()}
           />
           <StatusPanel

@@ -37,13 +37,12 @@ function resolveActiveTab(pathname: string): ActiveTab {
   return "voiceover";
 }
 
-function getEngineDotTone(phase: "checking" | "loading" | "ready" | "offline", backend: "local" | "huggingface-space"): {
+function getEngineDotTone(phase: "checking" | "loading" | "ready" | "offline"): {
   tone: StatusTone;
   pulse: boolean;
 } {
   if (phase === "ready") return { tone: "success", pulse: false };
   if (phase === "loading" || phase === "checking") return { tone: "warning", pulse: true };
-  if (backend === "huggingface-space") return { tone: "danger", pulse: false };
   return { tone: "idle", pulse: false };
 }
 
@@ -153,7 +152,7 @@ export function AppHeader() {
     };
   }, [router, toggleCollapsed]);
 
-  const dot = getEngineDotTone(engineStatus.phase, engineStatus.backend);
+  const dot = getEngineDotTone(engineStatus.phase);
 
   return (
     <>
@@ -339,7 +338,7 @@ export function AppHeader() {
                     {engineStatus.label}
                   </p>
                   <p className="mt-0.5 truncate text-[10px] text-studio-muted">
-                    {engineStatus.backend === "huggingface-space" ? "Online HF" : "Local GPU"}
+                    Local Engine
                   </p>
                 </div>
               )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, Cloud, Cpu, Loader2, Play, Power, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, Cpu, Loader2, Play, Power, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { useEngineStatus } from "@/contexts/EngineStatusProvider";
@@ -22,7 +22,7 @@ function formatElapsed(seconds: number) {
 
 /**
  * Mounted once in src/app/layout.tsx so the Sidebar and Engine Status Banner stay alive
- * across page switches with zero status flicker or duplicate Hugging Face pings.
+ * across page switches with zero status flicker.
  */
 export function StudioAppFrame({ children }: { children: ReactNode }) {
   const {
@@ -37,7 +37,7 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
   } = useEngineStatus();
 
   const showBanner = engineStatus.phase !== "ready" || showReadyFlash;
-  const isLocalStandby = engineStatus.phase === "offline" && engineStatus.backend === "local";
+  const isLocalStandby = engineStatus.phase === "offline";
 
   return (
     <div className="flex min-h-screen w-full flex-col overflow-x-clip lg:flex-row">
@@ -85,7 +85,7 @@ export function StudioAppFrame({ children }: { children: ReactNode }) {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-studio-text sm:text-sm">
-                        {engineStatus.backend === "huggingface-space" ? <Cloud size={13} /> : <Cpu size={13} />}
+                        <Cpu size={13} />
                         {engineStatus.label}
                       </span>
                       {(engineStatus.phase === "loading" || engineStatus.phase === "checking") && (
