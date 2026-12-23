@@ -119,12 +119,12 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
   const [savingLexicon, setSavingLexicon] = useState(false);
   const [filterMode, setFilterMode] = useState<"all" | "flagged" | "edited" | "expressive">("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [autoPlayNext, setAutoPlayNext] = useState(false);
+  const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [activeChunkIndex, setActiveChunkIndex] = useState<number>(0);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
   const batchCancelRef = useRef(false);
-  const autoPlayNextRef = useRef(false);
+  const autoPlayNextRef = useRef(true);
   autoPlayNextRef.current = autoPlayNext;
   const visibleChunksRef = useRef<ChunkItem[]>([]);
   const chunkCardRefs = useRef<Record<number, HTMLDivElement | null>>({});

@@ -6,16 +6,23 @@ import numpy as np
 import soundfile as sf
 
 try:
-    from scipy.signal import lfilter as _scipy_lfilter, resample_poly as _scipy_resample_poly
+    from scipy.signal import (
+        butter as _scipy_butter,
+        lfilter as _scipy_lfilter,
+        resample_poly as _scipy_resample_poly,
+        sosfiltfilt as _scipy_sosfiltfilt,
+    )
 except Exception:
+    _scipy_butter = None
     _scipy_lfilter = None
     _scipy_resample_poly = None
+    _scipy_sosfiltfilt = None
 
 MIN_CHUNK_SPEED = 0.8
 MAX_CHUNK_SPEED = 1.25
 
 CHUNK_LEVEL_MAX_ADJUSTMENT_DB = 4.5
-MASTER_PEAK_TARGET_DBFS = -1.0
+MASTER_PEAK_TARGET_DBFS = -1.2
 MASTER_FADE_MS = 6.0
 CHUNK_EDGE_FADE_MS = 15.0
 SILENCE_HEAD_GUARD_MS = 25.0
@@ -80,7 +87,11 @@ def _clean_chunk_samples(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     a0 = 1.0 + alpha
     b = (((1.0 + cos_w) / 2.0) / a0, -(1.0 + cos_w) / a0, ((1.0 + cos_w) / 2.0) / a0)
     a = (1.0, (-2.0 * cos_w) / a0, (1.0 - alpha) / a0)
-    return _biquad_filter(x, b, a).astype(np.float32)
+    out = _biquad_filter(x, b, a).astype(np.float32)
+    pk = float(np.max(np.abs(out))) if out.size else 0.0
+    if pk > 0.912:
+        out = (out * (0.912 / pk)).astype(np.float32)
+    return out
 
 
 def time_stretch_samples(samples: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
@@ -312,15 +323,15 @@ def measure_integrated_lufs(samples: np.ndarray, sample_rate: int) -> float:
 def _apply_gentle_opto_leveler(
     samples: np.ndarray,
     sample_rate: int,
-    ratio: float = 1.7,
-    knee_db: float = 4.0,
-    max_gr_db: float = 2.6,
-    attack_ms: float = 22.0,
-    release_ms: float = 220.0,
+    ratio: float = 1.9,
+    knee_db: float = 6.0,
+    max_gr_db: float = 3.5,
+    attack_ms: float = 26.0,
+    release_ms: float = 250.0,
 ) -> np.ndarray:
     """
-    Stage 1: Gentle opto-style vocal leveler (slow 22ms attack preserves natural consonants,
-    smooth 220ms release prevents pumping). Softly tames only the loudest phrases by <= 2.6 dB.
+    Stage 1: Gentle opto-style vocal leveler (slow 26ms attack preserves natural consonants,
+    smooth 250ms release prevents pumping or AM grit). Smoothly tames loud peaks by <= 3.5 dB.
     """
     n = len(samples)
     if n < int(sample_rate * 0.25) or sample_rate <= 0:
@@ -330,8 +341,8 @@ def _apply_gentle_opto_leveler(
     if active_rms <= -50.0:
         return samples.astype(np.float32, copy=True)
 
-    # Set threshold 2.5 dB above active speech RMS so normal speech passes 100% untouched
-    thresh_db = active_rms + 2.5
+    # Set threshold 1.2 dB above active speech RMS so loud phrases level smoothly before the peak limiter
+    thresh_db = active_rms + 1.2
     block = max(1, int(round(sample_rate * 0.010)))  # 10ms RMS detector
     num_blocks = (n + block - 1) // block
     pad = num_blocks * block - n
@@ -340,7 +351,6 @@ def _apply_gentle_opto_leveler(
     blk_rms = np.sqrt(np.mean(padded.reshape(num_blocks, block) ** 2, axis=1))
     blk_db = 20.0 * np.log10(np.maximum(blk_rms, 1e-7))
 
-    # Soft-knee gain reduction computation (positive dB = reduction)
     half_knee = knee_db * 0.5
     target_gr = np.zeros(num_blocks, dtype=np.float64)
     slope = 1.0 - (1.0 / max(1.01, ratio))
@@ -371,22 +381,23 @@ def _apply_gentle_opto_leveler(
         smooth_gr[i] = cur
 
     gain_blocks = 10.0 ** (-smooth_gr / 20.0)
+    if num_blocks >= 3:
+        gain_blocks = np.convolve(np.pad(gain_blocks, (1, 1), mode="edge"), [0.25, 0.5, 0.25], mode="valid")
     block_centers = (np.arange(num_blocks, dtype=np.float64) + 0.5) * block
     sample_idx = np.arange(n, dtype=np.float64)
     gain_curve = np.interp(sample_idx, block_centers, gain_blocks)
     return (x * gain_curve).astype(np.float32)
 
-
 def _apply_transparent_lookahead_limiter(
     samples: np.ndarray,
     sample_rate: int,
     ceiling_dbfs: float = MASTER_PEAK_TARGET_DBFS,
-    attack_ms: float = 4.5,
-    release_ms: float = 140.0,
+    attack_ms: float = 6.0,
+    release_ms: float = 180.0,
 ) -> np.ndarray:
     """
-    Stage 2: Transparent broadcast lookahead gain-envelope limiter (zero harmonic distortion).
-    140ms smooth release keeps vocal tails natural with zero audible pumping.
+    Stage 2: Ultra-clean broadcast lookahead limiter (5ms hold plateau + cosine-smoothed gain curve).
+    Eliminates 1ms slope kinks and harmonic distortion on voiced transients.
     """
     n = len(samples)
     if n == 0 or sample_rate <= 0:
@@ -404,12 +415,13 @@ def _apply_transparent_lookahead_limiter(
     padded = np.pad(abs_x, (0, pad)) if pad else abs_x
     block_peaks = padded.reshape(num_blocks, block).max(axis=1)
 
-    if num_blocks >= 3:
-        held_peaks = np.maximum.reduce([
-            block_peaks,
-            np.concatenate(([block_peaks[0]], block_peaks[:-1])),
-            np.concatenate((block_peaks[1:], [block_peaks[-1]])),
-        ])
+    # 5ms symmetric peak-hold plateau so smooth gain curve reaches full attenuation before peak arrives
+    if num_blocks >= 5:
+        p = np.pad(block_peaks, (2, 2), mode="edge")
+        held_peaks = np.maximum.reduce([p[0:-4], p[1:-3], p[2:-2], p[3:-1], p[4:]])
+    elif num_blocks >= 3:
+        p = np.pad(block_peaks, (1, 1), mode="edge")
+        held_peaks = np.maximum.reduce([p[0:-2], p[1:-1], p[2:]])
     else:
         held_peaks = block_peaks
 
@@ -443,6 +455,10 @@ def _apply_transparent_lookahead_limiter(
                 g = r
         g_env[i] = g
 
+    # Smooth 1ms envelope corners inside the 5ms hold plateau so gain curve is C1-smooth (zero AM grit)
+    if num_blocks >= 5:
+        g_env = np.convolve(np.pad(g_env, (1, 1), mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+
     block_centers = (np.arange(num_blocks, dtype=np.float64) + 0.5) * block
     sample_idx = np.arange(n, dtype=np.float64)
     gain_curve = np.interp(sample_idx, block_centers, g_env)
@@ -453,7 +469,6 @@ def _apply_transparent_lookahead_limiter(
         out *= ceiling / final_peak
 
     return out.astype(np.float32)
-
 
 def compute_timbre_fingerprint(samples: np.ndarray, sample_rate: int, n_mels: int = 24) -> List[float]:
     """Fast numpy-only 24-band Log-Mel spectral envelope over active speech frames (JSON-safe list)."""
@@ -534,22 +549,19 @@ def timbre_cosine_distance(vec_a: Optional[List[float]], vec_b: Optional[List[fl
 def _apply_gentle_deesser(
     samples: np.ndarray,
     sample_rate: int,
-    max_reduction_db: float = 3.5,
+    max_reduction_db: float = 2.5,
 ) -> np.ndarray:
-    """Split-band dynamic de-esser targeting Burmese sibilance (5.5-8.5 kHz) without dulling speech."""
-    if len(samples) < 512 or sample_rate < 20000:
+    """Zero-phase split-band dynamic de-esser targeting harsh Burmese sibilance (5.5-8.5 kHz)."""
+    if len(samples) < 512 or sample_rate < 20000 or _scipy_butter is None or _scipy_sosfiltfilt is None:
         return samples
-    # 2nd-order constant-skirt bandpass centered at 6.8 kHz, Q=2.0 (~5.3-8.6 kHz)
-    fc = min(6800.0, sample_rate * 0.35)
-    w0 = 2.0 * math.pi * fc / float(sample_rate)
-    alpha = math.sin(w0) / (2.0 * 2.0)
-    cos_w0 = math.cos(w0)
-    a0 = 1.0 + alpha
-    b = (alpha / a0, 0.0, -alpha / a0)
-    a = (1.0, (-2.0 * cos_w0) / a0, (1.0 - alpha) / a0)
 
-    sib_band = _biquad_filter(samples.astype(np.float32, copy=False), b, a)
-    block = max(1, int(round(sample_rate * 0.008)))  # 8ms envelope
+    hi_hz = min(8600.0, sample_rate * 0.42)
+    if hi_hz <= 5800.0:
+        return samples
+    sos = _scipy_butter(2, [5500.0, hi_hz], btype="bandpass", fs=float(sample_rate), output="sos")
+    sib_band = _scipy_sosfiltfilt(sos, samples.astype(np.float64)).astype(np.float32)
+
+    block = max(1, int(round(sample_rate * 0.008)))  # 8ms detector
     n_blk = (len(samples) + block - 1) // block
     pad_len = n_blk * block - len(samples)
     full_pad = np.pad(samples, (0, pad_len)).reshape(n_blk, block)
@@ -557,37 +569,38 @@ def _apply_gentle_deesser(
 
     full_rms = np.sqrt(np.mean(full_pad * full_pad, axis=1) + 1e-12)
     sib_rms = np.sqrt(np.mean(sib_pad * sib_pad, axis=1) + 1e-12)
-    active_full = full_rms[full_rms > 0.01]
+    active_full = full_rms[full_rms > 0.015]
     if active_full.size < 5:
         return samples
 
-    # Trigger only when sibilant band dominates relative to active speech energy
     ratio = sib_rms / (full_rms + 1e-5)
-    sib_thresh_abs = float(np.percentile(active_full, 55.0)) * 0.14
+    sib_thresh_abs = float(np.percentile(active_full, 65.0)) * 0.18
     gain_blk = np.ones(n_blk, dtype=np.float32)
     min_gain = float(10.0 ** (-max_reduction_db / 20.0))
 
     for i in range(n_blk):
-        if sib_rms[i] > sib_thresh_abs and ratio[i] > 0.24:
-            excess = (ratio[i] - 0.24) / 0.30
+        if sib_rms[i] > sib_thresh_abs and ratio[i] > 0.30:
+            excess = (ratio[i] - 0.30) / 0.35
             red_db = min(max_reduction_db, excess * max_reduction_db)
             gain_blk[i] = max(min_gain, float(10.0 ** (-red_db / 20.0)))
 
-    # Smooth gain envelope (fast attack, gentle release) to prevent clicks
+    if float(np.min(gain_blk)) >= 0.995:
+        return samples
+
     sm = np.empty_like(gain_blk)
     cur = 1.0
     for i in range(n_blk):
         target = float(gain_blk[i])
-        coeff = 0.45 if target < cur else 0.18
+        coeff = 0.35 if target < cur else 0.14
         cur += (target - cur) * coeff
         sm[i] = cur
+    if n_blk >= 3:
+        sm = np.convolve(np.pad(sm, (1, 1), mode="edge"), [0.25, 0.5, 0.25], mode="valid").astype(np.float32)
 
     x_blk = (np.arange(n_blk, dtype=np.float32) + 0.5) * block
     x_smp = np.arange(len(samples), dtype=np.float32)
     gain_smp = np.interp(x_smp, x_blk, sm).astype(np.float32)
-    # Subtract only the attenuated excess of the sibilant band
     return (samples - sib_band * (1.0 - gain_smp)).astype(np.float32)
-
 
 def _generate_comfort_pause(num_samples: int, sample_rate: int, seed: int = 0) -> np.ndarray:
     """Ultra-subtle -78 dBFS warm comfort floor for mastered pauses so headphones never hear dead-zero clicks."""
@@ -629,35 +642,40 @@ def _normalize_master_peak(samples: np.ndarray, sample_rate: int) -> np.ndarray:
 
 def _master_loudness(samples: np.ndarray, sample_rate: int, loudness_target: str) -> np.ndarray:
     """
-    2-Stage Natural Studio Voice Mastering:
-      1) Gentle opto vocal leveler (slow attack/release, preserves natural voice dynamics)
-      2) Headroom-respecting LUFS gain + transparent 140ms lookahead peak safety limiter
-         (caps speech limiter reduction to <= ~2.8 dB on 99% of speech so audio never pumps or sounds squashed)
+    Natural Studio Voice Mastering (distortion-free):
+      1) Zero-phase split-band de-esser (tames harsh sibilance only)
+      2) Smooth opto vocal leveler (slow 26ms/250ms dynamics, zero AM distortion)
+      3) Headroom-strict LUFS gain + smooth 5ms-lookahead peak safety limiter
+         (caps max peak limiting to <= 2.2 dB so voice stays 100% clean and never raspy)
     """
     if len(samples) == 0 or loudness_target == "raw":
         return _normalize_master_peak(samples, sample_rate)
 
     target_lufs = -14.0 if loudness_target == "youtube" else -16.0
-    leveled = _apply_gentle_opto_leveler(samples, sample_rate)
+    deessed = _apply_gentle_deesser(samples, sample_rate)
+    leveled = _apply_gentle_opto_leveler(deessed, sample_rate)
     input_lufs = measure_integrated_lufs(leveled, sample_rate)
     if not math.isfinite(input_lufs):
         return _normalize_master_peak(leveled, sample_rate)
 
-    desired_gain_db = max(-12.0, min(10.0, target_lufs - input_lufs))
+    desired_gain_db = max(-12.0, min(8.0, target_lufs - input_lufs))
 
-    # Measure 99th-percentile 10ms speech peak so limiter never crushes natural dynamics
     win = max(1, int(round(sample_rate * 0.010)))
     n_blk = len(leveled) // win
+    max_peak = float(np.max(np.abs(leveled)))
     if n_blk >= 10:
         blk_peaks = np.max(np.abs(leveled[: n_blk * win].reshape(n_blk, win)), axis=1)
         active_peaks = blk_peaks[blk_peaks > 0.02]
-        p99_peak = float(np.percentile(active_peaks, 99.0)) if active_peaks.size >= 10 else float(np.max(np.abs(leveled)))
+        p99_peak = float(np.percentile(active_peaks, 99.0)) if active_peaks.size >= 10 else max_peak
     else:
-        p99_peak = float(np.max(np.abs(leveled)))
+        p99_peak = max_peak
 
     p99_peak_db = 20.0 * math.log10(max(1e-7, p99_peak))
-    # Allow at most 2.4 dB of peak limiting on p99 speech peaks to guarantee natural, un-pumped voice tone
-    natural_gain_cap_db = (MASTER_PEAK_TARGET_DBFS - p99_peak_db) + 2.4
+    max_peak_db = 20.0 * math.log10(max(1e-7, max_peak))
+    # Cap both p99 speech (<= 1.2 dB GR) and absolute worst peak (<= 2.2 dB GR) so limiter stays 100% transparent
+    p99_gain_cap_db = (MASTER_PEAK_TARGET_DBFS - p99_peak_db) + 1.2
+    abs_peak_gain_cap_db = (MASTER_PEAK_TARGET_DBFS - max_peak_db) + 2.2
+    natural_gain_cap_db = min(p99_gain_cap_db, abs_peak_gain_cap_db)
     applied_gain_db = min(desired_gain_db, max(0.0, natural_gain_cap_db)) if desired_gain_db > 0 else desired_gain_db
 
     scaled = leveled.astype(np.float64) * (10.0 ** (applied_gain_db / 20.0))
@@ -665,11 +683,10 @@ def _master_loudness(samples: np.ndarray, sample_rate: int, loudness_target: str
         scaled,
         sample_rate,
         ceiling_dbfs=MASTER_PEAK_TARGET_DBFS,
-        attack_ms=4.5,
-        release_ms=140.0,
+        attack_ms=6.0,
+        release_ms=180.0,
     )
     return _apply_edge_fades(limited, sample_rate, fade_ms=MASTER_FADE_MS)
-
 
 def stitch_and_master_chunks(
     chunk_items: List[Dict[str, Any]],
