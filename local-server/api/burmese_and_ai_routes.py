@@ -18,6 +18,7 @@ from .emotion_tags_and_chunker import (
     PAUSE_PRESETS,
     VOCALIZATION_PRESETS,
     VOXCPM2_VOCALIZATION_TAGS,
+    _parse_speaker_prefix,
     parse_voice_vocalization,
     strip_inline_emotion_tags,
 )
@@ -54,8 +55,23 @@ def _decode_tag_index(encoded: str) -> int:
     return int(hex_str, 16)
 
 
+_SPEAKER_PREFIX_SPLIT_RE = re.compile(r"^(\s*[^\n:\[\]：]{1,36}?\s*[:：])(.*)$")
+
+
 def _mask_inline_tags(text: str) -> Tuple[str, List[str]]:
     tags: List[str] = []
+
+    # Protect valid 'SpeakerName:' line prefixes so Burmese lexicon rules never alter speaker labels
+    protected_lines: List[str] = []
+    for line in text.split("\n"):
+        if _parse_speaker_prefix(line):
+            m_pref = _SPEAKER_PREFIX_SPLIT_RE.match(line)
+            if m_pref:
+                tok = _encode_tag_index(len(tags))
+                tags.append(m_pref.group(1))
+                line = tok + m_pref.group(2)
+        protected_lines.append(line)
+    text = "\n".join(protected_lines)
 
     def _rep(m: re.Match) -> str:
         tok = _encode_tag_index(len(tags))

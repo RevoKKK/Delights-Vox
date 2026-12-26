@@ -1,6 +1,6 @@
 import math
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .audio_dsp import get_punctuation_pause_ms
 from .emotion_tags_and_chunker import strip_inline_emotion_tags
@@ -292,11 +292,17 @@ def _format_srt_ts(total_ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
 
 
-def build_srt_from_manifest(manifest: Dict[str, Any], preset: str = "youtube") -> str:
+def build_srt_from_manifest(
+    manifest: Dict[str, Any],
+    preset: str = "youtube",
+    include_speaker: bool = False,
+    speaker_filter: Optional[str] = None,
+) -> str:
     cfg = PRESET_CONFIG.get((preset or "youtube").lower(), PRESET_CONFIG["youtube"])
     max_units = cfg["maxUnits"]
     min_cue_ms = cfg["minCueMs"]
 
+    filter_key = re.sub(r"\s+", " ", (speaker_filter or "").strip()).lower()
     blocks: List[str] = []
     chunks = manifest.get("chunks", []) or []
     cursor_ms = 0
@@ -310,33 +316,50 @@ def build_srt_from_manifest(manifest: Dict[str, Any], preset: str = "youtube") -
         raw_sec = float(ch.get("seconds") or 0.0)
         duration_sec = float(mastered_sec) if (isinstance(mastered_sec, (int, float)) and mastered_sec > 0) else (raw_sec / speed)
         chunk_dur_ms = max(200, int(round(duration_sec * 1000.0)))
-        chunk_start_ms = cursor_ms
-        chunk_end_ms = chunk_start_ms + chunk_dur_ms
 
-        clean_text = strip_inline_emotion_tags(str(ch.get("text") or "")).strip()
-        clean_text = re.sub(r"[ \t]+([၊။])", r"\1", clean_text)
-        sentences = split_sentences(clean_text)
+        m_start = ch.get("masteredStartMs")
+        m_end = ch.get("masteredEndMs")
+        if isinstance(m_start, (int, float)) and isinstance(m_end, (int, float)) and m_end > m_start:
+            chunk_start_ms = max(0, int(round(m_start)))
+            chunk_end_ms = max(chunk_start_ms + 150, int(round(m_end)))
+            chunk_dur_ms = chunk_end_ms - chunk_start_ms
+        else:
+            chunk_start_ms = cursor_ms
+            chunk_end_ms = chunk_start_ms + chunk_dur_ms
 
-        cues: List[Dict[str, Any]] = []
-        for sentence in sentences:
-            cues.extend(split_sentence_balanced(sentence, max_units))
+        spk_id = str(ch.get("speakerId") or "").strip().lower()
+        spk_name = str(ch.get("speakerName") or "").strip()
+        spk_name_key = re.sub(r"\s+", " ", spk_name).lower()
+        matches_filter = (not filter_key) or (filter_key in (spk_id, spk_name_key))
 
-        if cues:
-            total_units = sum(c["units"] for c in cues) or float(len(cues))
-            cue_cursor_ms = chunk_start_ms
-            for c_idx, cue in enumerate(cues):
-                is_last_cue = c_idx == len(cues) - 1
-                if is_last_cue:
-                    cue_end_ms = max(cue_cursor_ms + 120, chunk_end_ms)
-                else:
-                    share_ms = max(min_cue_ms, int(round((cue["units"] / total_units) * chunk_dur_ms)))
-                    remaining_cues = len(cues) - c_idx - 1
-                    latest_end = max(cue_cursor_ms + 150, chunk_end_ms - remaining_cues * 150)
-                    cue_end_ms = min(latest_end, cue_cursor_ms + share_ms)
+        if matches_filter:
+            clean_text = strip_inline_emotion_tags(str(ch.get("text") or "")).strip()
+            clean_text = re.sub(r"[ \t]+([၊။])", r"\1", clean_text)
+            sentences = split_sentences(clean_text)
 
-                blocks.append(f"{cue_number}\n{_format_srt_ts(cue_cursor_ms)} --> {_format_srt_ts(cue_end_ms)}\n{cue['text']}")
-                cue_number += 1
-                cue_cursor_ms = cue_end_ms
+            cues: List[Dict[str, Any]] = []
+            for sentence in sentences:
+                cues.extend(split_sentence_balanced(sentence, max_units))
+
+            if cues:
+                total_units = sum(c["units"] for c in cues) or float(len(cues))
+                cue_cursor_ms = chunk_start_ms
+                prefix = f"{spk_name}: " if (include_speaker and spk_name) else ""
+                for c_idx, cue in enumerate(cues):
+                    is_last_cue = c_idx == len(cues) - 1
+                    if is_last_cue:
+                        cue_end_ms = max(cue_cursor_ms + 120, chunk_end_ms)
+                    else:
+                        share_ms = max(min_cue_ms, int(round((cue["units"] / total_units) * chunk_dur_ms)))
+                        remaining_cues = len(cues) - c_idx - 1
+                        latest_end = max(cue_cursor_ms + 150, chunk_end_ms - remaining_cues * 150)
+                        cue_end_ms = min(latest_end, cue_cursor_ms + share_ms)
+
+                    blocks.append(
+                        f"{cue_number}\n{_format_srt_ts(cue_cursor_ms)} --> {_format_srt_ts(cue_end_ms)}\n{prefix}{cue['text']}"
+                    )
+                    cue_number += 1
+                    cue_cursor_ms = cue_end_ms
 
         is_last_chunk = idx == len(chunks) - 1
         if is_last_chunk:
@@ -344,13 +367,13 @@ def build_srt_from_manifest(manifest: Dict[str, Any], preset: str = "youtube") -
         else:
             actual_pause = ch.get("actualPauseAfterMs")
             explicit_pause = ch.get("pauseAfterMs")
-            if isinstance(actual_pause, (int, float)) and actual_pause >= 0:
-                pause_ms = int(actual_pause)
-            elif isinstance(explicit_pause, (int, float)) and explicit_pause > 0:
-                pause_ms = int(explicit_pause)
+            if isinstance(actual_pause, (int, float)):
+                pause_ms = int(round(actual_pause))
+            elif isinstance(explicit_pause, (int, float)) and explicit_pause != 0:
+                pause_ms = int(round(explicit_pause))
             else:
                 pause_ms = get_punctuation_pause_ms(str(ch.get("text") or ""))
 
-        cursor_ms = chunk_end_ms + pause_ms
+        cursor_ms = max(chunk_start_ms + 120, chunk_end_ms + pause_ms)
 
     return "\n\n".join(blocks) + ("\n" if blocks else "")

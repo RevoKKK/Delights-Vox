@@ -688,3 +688,239 @@ def split_tagged_script_into_chunks(
         merged.append(item)
 
     return merged
+
+
+# ====================================================================
+# Multi-Speaker Dialogue Parser & Turn-Aware Chunker (v1.1)
+# ====================================================================
+_SPEAKER_LINE_RE = re.compile(r"^\s*([^\n:\[\]：]{1,36}?)\s*[:：](.*)$")
+_ONLY_DIGITS_OR_PUNCT_RE = re.compile(r"^[\d\u1040-\u1049\s\.,\-_/#()+]+$")
+_NON_SPEAKER_LABELS = {
+    "http",
+    "https",
+    "ftp",
+    "mailto",
+    "note",
+    "notes",
+    "tip",
+    "tips",
+    "example",
+    "warning",
+    "summary",
+    "title",
+    "chapter",
+    "scene",
+    "မှတ်ချက်",
+    "ဥပမာ",
+    "သတိပြုရန်",
+    "အကျဉ်းချုပ်",
+}
+
+
+def _norm_speaker_key(name: str) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip()).lower()
+
+
+def _slug_speaker_id(name: str, fallback_idx: int = 1) -> str:
+    ascii_part = re.sub(r"[^a-z0-9]+", "_", _norm_speaker_key(name)).strip("_")
+    if ascii_part:
+        return f"spk_{ascii_part[:24]}"
+    # Deterministic hex suffix for non-ASCII (e.g. Burmese) names
+    hex_id = "".join(f"{ord(c):x}" for c in _norm_speaker_key(name)[:6])
+    return f"spk_{hex_id or fallback_idx}"
+
+
+def _parse_speaker_prefix(line: str, known_keys: Optional[set[str]] = None) -> Optional[Tuple[str, str]]:
+    """
+    Parse 'SpeakerName: spoken text' at the start of a line.
+    Returns (label, remainder) if valid speaker turn, otherwise None.
+    """
+    m = _SPEAKER_LINE_RE.match(line)
+    if not m:
+        return None
+    raw_label = re.sub(r"\s+", " ", m.group(1).strip())
+    rest = m.group(2)
+    if not raw_label:
+        return None
+    # Reject URLs like https://...
+    if rest.startswith("//"):
+        return None
+    # Reject pure numbers / timestamps like 10:30 or ၁၀:၃၀
+    if _ONLY_DIGITS_OR_PUNCT_RE.match(raw_label):
+        return None
+    if rest and rest[0].isdigit() and len(raw_label) <= 4:
+        return None
+    key = _norm_speaker_key(raw_label)
+    known = known_keys or set()
+    # If explicitly defined in Cast Panel, always accept
+    if key in known:
+        return raw_label, rest.strip()
+    # Heuristic guards for unmapped labels
+    if key in _NON_SPEAKER_LABELS:
+        return None
+    if len(raw_label.split()) > 4:
+        return None
+    if any(ch in raw_label for ch in ("။", "၊", "?", "!", '"', "'", "(", ")")):
+        return None
+    return raw_label, rest.strip()
+
+
+def detect_speakers_in_script(script: str, known_names: Optional[List[str]] = None) -> List[str]:
+    """Return unique speaker labels in order of first appearance."""
+    normalized = (script or "").replace("\r\n", "\n")
+    known_keys = {_norm_speaker_key(n) for n in (known_names or []) if _norm_speaker_key(n)}
+    seen: set[str] = set()
+    ordered: List[str] = []
+    for line in normalized.split("\n"):
+        parsed = _parse_speaker_prefix(line, known_keys)
+        if not parsed:
+            continue
+        label, _ = parsed
+        key = _norm_speaker_key(label)
+        if key not in seen:
+            seen.add(key)
+            ordered.append(label)
+    return ordered
+
+
+def split_dialogue_script_into_chunks(
+    script: str,
+    speakers: Optional[List[Dict[str, Any]]] = None,
+    max_characters: int = 260,
+    default_emotion: str = "neutral",
+    hard_max_characters: Optional[int] = None,
+    unlabeled_mode: str = "continue",
+) -> List[Dict[str, Any]]:
+    """
+    Parse a multi-speaker dialogue script ('Host: ...', 'Guest: ...') into turn-isolated chunks.
+    Never merges two different speakers into the same chunk.
+    unlabeled_mode:
+      - 'continue': unlabeled lines continue the active speaker (best for podcasts/dialogues)
+      - 'main': unlabeled lines revert to the primary/first speaker (best for narrator + quotes)
+    """
+    normalized = (script or "").replace("\r\n", "\n").strip()
+    if not normalized:
+        return []
+
+    speaker_list = [s for s in (speakers or []) if isinstance(s, dict) and str(s.get("name") or "").strip()]
+    by_key: Dict[str, Dict[str, Any]] = {}
+    for idx, sp in enumerate(speaker_list):
+        name = str(sp.get("name") or "").strip()
+        key = _norm_speaker_key(name)
+        if not key or key in by_key:
+            continue
+        by_key[key] = {
+            "id": str(sp.get("id") or _slug_speaker_id(name, idx + 1)).strip(),
+            "name": name,
+            "defaultEmotion": normalize_voice_emotion(sp.get("defaultEmotion") or sp.get("emotion") or default_emotion),
+        }
+
+    if by_key:
+        main_speaker = next(iter(by_key.values()))
+    else:
+        main_speaker = {
+            "id": "spk_main",
+            "name": "Host",
+            "defaultEmotion": normalize_voice_emotion(default_emotion),
+        }
+        by_key[_norm_speaker_key(main_speaker["name"])] = main_speaker
+
+    known_keys = set(by_key.keys())
+    mode = "main" if str(unlabeled_mode or "").strip().lower() == "main" else "continue"
+
+    def resolve_speaker(label: str) -> Dict[str, Any]:
+        key = _norm_speaker_key(label)
+        if key in by_key:
+            return by_key[key]
+        created = {
+            "id": _slug_speaker_id(label, len(by_key) + 1),
+            "name": label.strip(),
+            "defaultEmotion": normalize_voice_emotion(default_emotion),
+        }
+        by_key[key] = created
+        known_keys.add(key)
+        return created
+
+    turns: List[Dict[str, Any]] = []
+    active_speaker = main_speaker
+    buf_lines: List[str] = []
+
+    def flush_turn():
+        nonlocal buf_lines
+        body = "\n".join(buf_lines).strip()
+        buf_lines = []
+        if body:
+            turns.append({"speaker": active_speaker, "text": body})
+
+    for raw_line in normalized.split("\n"):
+        stripped = raw_line.strip()
+        if not stripped:
+            if buf_lines:
+                buf_lines.append("")
+            continue
+
+        parsed = _parse_speaker_prefix(raw_line, known_keys)
+        if parsed:
+            label, rest = parsed
+            next_speaker = resolve_speaker(label)
+            if next_speaker["id"] != active_speaker["id"] or buf_lines:
+                flush_turn()
+            active_speaker = next_speaker
+            if rest:
+                buf_lines.append(rest)
+        else:
+            if mode == "main" and active_speaker["id"] != main_speaker["id"]:
+                flush_turn()
+                active_speaker = main_speaker
+            buf_lines.append(stripped)
+
+    flush_turn()
+
+    all_chunks: List[Dict[str, Any]] = []
+    for turn in turns:
+        spk = turn["speaker"]
+        turn_text = turn["text"]
+
+        # Preserve standalone/leading [pause ...] tags at the start of a turn on the previous chunk
+        lead_pause_ms = 0
+        while True:
+            lead_m = re.match(
+                r"^\s*\[(pause(?:\s+(\d+(?:\.\d+)?)\s*(ms|s)?)?|short\s+pause|long\s+pause)\]\s*",
+                turn_text,
+                flags=re.IGNORECASE,
+            )
+            if not lead_m:
+                break
+            inner = re.sub(r"\s+", " ", lead_m.group(1).strip().lower())
+            lead_pause_ms = min(4000, lead_pause_ms + _parse_pause_tag_ms(inner, lead_m.group(2), lead_m.group(3)))
+            turn_text = turn_text[lead_m.end() :]
+
+        if lead_pause_ms > 0 and all_chunks:
+            prev_p = all_chunks[-1].get("pauseAfterMs") or 0
+            all_chunks[-1]["pauseAfterMs"] = min(4000, prev_p + lead_pause_ms)
+
+        if not turn_text.strip():
+            continue
+
+        sub_chunks = split_tagged_script_into_chunks(
+            turn_text,
+            max_characters=max_characters,
+            default_emotion=spk["defaultEmotion"],
+            hard_max_characters=hard_max_characters,
+        )
+        for ch in sub_chunks:
+            all_chunks.append(
+                {
+                    **ch,
+                    "speakerId": spk["id"],
+                    "speakerName": spk["name"],
+                    "isSpeakerSwitchAfter": False,
+                }
+            )
+
+    for idx in range(len(all_chunks) - 1):
+        all_chunks[idx]["isSpeakerSwitchAfter"] = (
+            all_chunks[idx]["speakerId"] != all_chunks[idx + 1]["speakerId"]
+        )
+
+    return all_chunks

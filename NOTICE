@@ -1,0 +1,11 @@
+Delights Vox
+Copyright 2026 Delights Vox Contributors
+
+This product includes software originally adapted from thalika-voice-clone
+(https://github.com/sanlinhtik3/thalika-voice-clone) by @sanlinhtik3,
+licensed under the Apache License, Version 2.0.
+
+Modifications in Delights Vox include a unified Python FastAPI backend,
+native C# WebView2 desktop launcher, Segment Studio, multi-speaker podcast
+workflow, 2-stage broadcast audio mastering, inline vocalization/emotion tags,
+and Myanmar-optimized SRT export.

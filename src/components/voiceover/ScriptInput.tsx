@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Sparkles,
   Undo2,
+  Users,
   WandSparkles,
   X
 } from "lucide-react";
@@ -26,6 +27,12 @@ import {
 } from "@/lib/script/emotion-tags";
 import { countSpokenWords } from "@/lib/script/language-utils";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
+import {
+  detectSpeakersInScript,
+  getSpeakerColorStyle,
+  SAMPLE_PODCAST_SCRIPT
+} from "@/lib/script/dialogue-utils";
+import type { SpeakerConfig, SpeakerMode } from "@/lib/types";
 import {
   DEFAULT_AUTO_TAG_MODEL,
   GEMINI_REWRITE_MODELS,
@@ -40,6 +47,9 @@ interface ScriptInputProps {
   onScriptChange: (value: string) => void;
   onNewProject?: () => void;
   newProjectDisabled?: boolean;
+  speakerMode?: SpeakerMode;
+  speakers?: SpeakerConfig[];
+  onSwitchToMultiSpeaker?: () => void;
 }
 
 type TagCategory = "emotion" | "delivery" | "vocalization" | "pause";
@@ -60,7 +70,7 @@ const AUTO_TAG_MODEL_SESSION_KEY = "delights-autotag-model-v1";
 const emotionItems = EMOTION_PRESETS.filter((item) => item.category === "emotion");
 const deliveryItems = EMOTION_PRESETS.filter((item) => item.category === "delivery");
 
-export function ScriptInput({ title, script, error, onTitleChange, onScriptChange, onNewProject, newProjectDisabled }: ScriptInputProps) {
+export function ScriptInput({ title, script, error, onTitleChange, onScriptChange, onNewProject, newProjectDisabled, speakerMode = "single", speakers = [], onSwitchToMultiSpeaker }: ScriptInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [activeCategory, setActiveCategory] = useState<TagCategory>("emotion");
   const [toolbarOpen, setToolbarOpen] = useState(true);
@@ -86,6 +96,32 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
   const [autoTagStatus, setAutoTagStatus] = useState("");
   const [autoTagError, setAutoTagError] = useState("");
   const [undoScript, setUndoScript] = useState<string | null>(null);
+  const [dismissedMultiHint, setDismissedMultiHint] = useState(false);
+
+  const detectedSpeakers = useMemo(() => detectSpeakersInScript(script), [script]);
+
+  function insertSpeakerPrefix(name: string) {
+    const label = `${name.trim() || "Speaker"}: `;
+    const el = textareaRef.current;
+    if (!el) {
+      const prefix = script.trim() && !script.endsWith("\n") ? "\n" : "";
+      onScriptChange(`${script}${prefix}${label}`);
+      return;
+    }
+    const start = el.selectionStart ?? script.length;
+    const end = el.selectionEnd ?? start;
+    const before = script.slice(0, start);
+    const after = script.slice(end);
+    const needNewline = before.length > 0 && !before.endsWith("\n");
+    const insert = `${needNewline ? "\n" : ""}${label}`;
+    const nextVal = `${before}${insert}${after}`;
+    const nextPos = before.length + insert.length;
+    onScriptChange(nextVal);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  }
 
   const autoSelectedCount =
     Number(autoIncludeEmotion) + Number(autoIncludePause) + Number(autoIncludeVocalization);
@@ -637,6 +673,69 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
         </div>
       )}
 
+      {/* Single-mode Smart Multi-Speaker Paste Hint */}
+      {speakerMode === "single" && detectedSpeakers.length >= 2 && !dismissedMultiHint && onSwitchToMultiSpeaker && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-studio-accent/35 bg-studio-accent/10 px-3 py-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-studio-text">
+            <Users size={13} className="text-studio-accent" />
+            Detected {detectedSpeakers.length} speakers ({detectedSpeakers.slice(0, 3).map((d) => d.name).join(", ")})
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onSwitchToMultiSpeaker}
+              className="rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover"
+            >
+              Switch to Multi-Speaker
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedMultiHint(true)}
+              aria-label="Dismiss multi-speaker hint"
+              className="studio-soft-chip-bg grid h-6 w-6 place-items-center rounded-lg border text-studio-muted hover:text-studio-text"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Speaker Quick-Insert Speaker Chips */}
+      {speakerMode === "multi" && (
+        <div className="studio-control-bg mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-studio-muted">
+              <Users size={12} className="text-studio-accent" />
+              Insert speaker:
+            </span>
+            {speakers.map((spk, idx) => {
+              const color = getSpeakerColorStyle(spk.color, idx);
+              return (
+                <button
+                  key={spk.id}
+                  type="button"
+                  onClick={() => insertSpeakerPrefix(spk.name)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-semibold transition hover:brightness-110 ${color.badge}`}
+                  title={`Insert "${spk.name}: " at cursor`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
+                  {spk.name || `Speaker ${idx + 1}`}:
+                </button>
+              );
+            })}
+          </div>
+          {!script.trim() && (
+            <button
+              type="button"
+              onClick={() => onScriptChange(SAMPLE_PODCAST_SCRIPT)}
+              className="studio-soft-chip-bg rounded-lg border px-2 py-0.5 text-[11px] font-semibold text-studio-accent transition hover:border-studio-accent/60"
+            >
+              Insert Sample Dialogue
+            </button>
+          )}
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         id="script"
@@ -646,7 +745,7 @@ export function ScriptInput({ title, script, error, onTitleChange, onScriptChang
           setAutoTagError("");
           onScriptChange(event.target.value);
         }}
-        placeholder="Paste the voice script here... Tip: click Auto Add or insert [calm], [excited], [sighs], or [pause 0.8s] anywhere."
+        placeholder={speakerMode === "multi" ? "Write dialogue using Host: and Guest: on new lines... You can combine with [warm], [chuckle], or [pause 0.5s]." : "Paste the voice script here... Tip: use Host: and Guest: on new lines for Multi-Speaker podcasts, or click Auto Add for voice tags."}
         className="studio-control-bg min-h-72 w-full resize-y rounded-2xl border px-4 py-3 text-sm leading-7 text-studio-text outline-none transition placeholder:text-studio-muted/60 focus:border-studio-accent sm:text-[15px]"
       />
 

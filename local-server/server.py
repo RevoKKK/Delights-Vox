@@ -567,7 +567,7 @@ def _run_synthesis(
 
 
 # --- Standalone FastAPI app (Delights Vox Studio + Local GPU Engine) ---
-app = FastAPI(title="Delights Vox Studio", version="1.0.4")
+app = FastAPI(title="Delights Vox Studio", version="1.1.0")
 
 
 class ReferencePayload(BaseModel):

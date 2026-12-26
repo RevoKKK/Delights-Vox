@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.4-818CF8?style=for-the-badge" alt="Version v1.0.4" />
+    <img src="https://img.shields.io/badge/Version-v1.1.0-818CF8?style=for-the-badge" alt="Version v1.1.0" />
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0F172A?style=for-the-badge" alt="Windows, mac, Linux" />
     <img src="https://img.shields.io/badge/Engine-VoxCPM2%20Local-4F46E5?style=for-the-badge" alt="VoxCPM2 Local" />
     <img src="https://img.shields.io/badge/Stack-Python%20FastAPI%20%2B%20Static%20UI%20%2B%20WebView2-1E293B?style=for-the-badge" alt="Tech Stack" />
@@ -255,6 +255,10 @@ Delights-Vox/
 | **Edited UI source in `src/` not reflected** | **Windows:** Run `Delights-Vox.exe --rebuild`. **macOS/Linux:** Run `npm run build && rm -rf .next`. |
 
 ---
+
+## Acknowledgments
+
+Delights Vox was originally adapted from [thalika-voice-clone](https://github.com/sanlinhtik3/thalika-voice-clone) by [@sanlinhtik3](https://github.com/sanlinhtik3) (Apache License 2.0) and has been extensively rewritten with a unified Python FastAPI backend, native C# WebView2 launcher, Segment Studio, 2-stage audio mastering, inline vocalization/emotion tags, and Myanmar-optimized SRT export.
 
 ## License
 

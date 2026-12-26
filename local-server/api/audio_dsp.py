@@ -688,17 +688,179 @@ def _master_loudness(samples: np.ndarray, sample_rate: int, loudness_target: str
     )
     return _apply_edge_fades(limited, sample_rate, fade_ms=MASTER_FADE_MS)
 
-def stitch_and_master_chunks(
-    chunk_items: List[Dict[str, Any]],
-    loudness_target: str = "youtube",
-) -> Tuple[bytes, bytes, List[Dict[str, Any]]]:
-    """
-    Each item in chunk_items: { "wav_bytes": bytes, "text": str, "speed": float, "pauseAfterMs": Optional[int] }
-    Returns (mastered_wav_bytes, raw_wav_bytes, timing_updates[{masteredSeconds, actualPauseAfterMs}])
-    """
-    if not chunk_items:
-        raise ValueError("No chunk audio available to stitch.")
+def _apply_edge_fades_2d(stereo: np.ndarray, sample_rate: int, fade_ms: float = MASTER_FADE_MS) -> np.ndarray:
+    if stereo.ndim != 2 or stereo.shape[0] < 4 or sample_rate <= 0:
+        return stereo.astype(np.float32, copy=True)
+    out = stereo.astype(np.float32, copy=True)
+    fade_len = min(int(round(sample_rate * fade_ms / 1000.0)), out.shape[0] // 3)
+    if fade_len > 1:
+        ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(fade_len, dtype=np.float32) / float(fade_len)))
+        out[:fade_len, :] *= ramp[:, None]
+        out[-fade_len:, :] *= ramp[::-1, None]
+    return out
 
+
+def _linked_lookahead_limiter_2d(
+    stereo: np.ndarray,
+    sample_rate: int,
+    ceiling_dbfs: float = MASTER_PEAK_TARGET_DBFS,
+    attack_ms: float = 6.0,
+    release_ms: float = 180.0,
+) -> np.ndarray:
+    """Stereo-linked broadcast lookahead limiter (zero stereo image shift, C1-smooth gain)."""
+    n = stereo.shape[0]
+    if n == 0 or sample_rate <= 0:
+        return stereo.astype(np.float32, copy=True)
+    ceiling = float(10.0 ** (ceiling_dbfs / 20.0))
+    x = np.asarray(stereo, dtype=np.float64)
+    abs_x = np.maximum(np.abs(x[:, 0]), np.abs(x[:, 1]))
+    if float(np.max(abs_x)) <= ceiling:
+        return x.astype(np.float32)
+
+    block = max(1, int(round(sample_rate * 0.001)))
+    num_blocks = (n + block - 1) // block
+    pad = num_blocks * block - n
+    padded = np.pad(abs_x, (0, pad)) if pad else abs_x
+    block_peaks = padded.reshape(num_blocks, block).max(axis=1)
+
+    if num_blocks >= 5:
+        p = np.pad(block_peaks, (2, 2), mode="edge")
+        held_peaks = np.maximum.reduce([p[0:-4], p[1:-3], p[2:-2], p[3:-1], p[4:]])
+    elif num_blocks >= 3:
+        p = np.pad(block_peaks, (1, 1), mode="edge")
+        held_peaks = np.maximum.reduce([p[0:-2], p[1:-1], p[2:]])
+    else:
+        held_peaks = block_peaks
+
+    req_gain = np.where(held_peaks > ceiling, ceiling / np.maximum(held_peaks, 1e-12), 1.0)
+    dt_ms = (block / float(sample_rate)) * 1000.0
+    att_coeff = 1.0 - math.exp(-dt_ms / max(0.5, attack_ms))
+    rel_coeff = 1.0 - math.exp(-dt_ms / max(5.0, release_ms))
+
+    g_back = np.empty(num_blocks, dtype=np.float64)
+    g = 1.0
+    for i in range(num_blocks - 1, -1, -1):
+        r = float(req_gain[i])
+        if r < g:
+            g = r
+        else:
+            g += (r - g) * att_coeff
+            if g > r:
+                g = r
+        g_back[i] = g
+
+    g_env = np.empty(num_blocks, dtype=np.float64)
+    g = 1.0
+    for i in range(num_blocks):
+        r = float(g_back[i])
+        if r < g:
+            g = r
+        else:
+            g += (r - g) * rel_coeff
+            if g > r:
+                g = r
+        g_env[i] = g
+
+    if num_blocks >= 5:
+        g_env = np.convolve(np.pad(g_env, (1, 1), mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+
+    block_centers = (np.arange(num_blocks, dtype=np.float64) + 0.5) * block
+    sample_idx = np.arange(n, dtype=np.float64)
+    gain_curve = np.interp(sample_idx, block_centers, g_env)
+    out = x * gain_curve[:, None]
+
+    final_peak = float(np.max(np.abs(out)))
+    if final_peak > ceiling:
+        out *= ceiling / final_peak
+    return out.astype(np.float32)
+
+
+def _master_loudness_stereo(stereo: np.ndarray, sample_rate: int, loudness_target: str) -> np.ndarray:
+    """Stereo-linked studio mastering: zero-phase de-esser + linked opto leveler + linked lookahead limiter."""
+    if stereo.shape[0] == 0:
+        return stereo.astype(np.float32, copy=True)
+
+    if loudness_target == "raw":
+        ceiling = float(10.0 ** (MASTER_PEAK_TARGET_DBFS / 20.0))
+        pk = float(np.max(np.abs(stereo)))
+        out = stereo.astype(np.float32, copy=True)
+        if pk > ceiling:
+            out *= ceiling / pk
+        return _apply_edge_fades_2d(out, sample_rate, fade_ms=MASTER_FADE_MS)
+
+    target_lufs = -14.0 if loudness_target == "youtube" else -16.0
+    left = _apply_gentle_deesser(stereo[:, 0], sample_rate)
+    right = _apply_gentle_deesser(stereo[:, 1], sample_rate)
+
+    # Constant-power mono detector for linked opto gain & LUFS measurement
+    mono_det = ((left.astype(np.float64) + right.astype(np.float64)) * math.sqrt(0.5)).astype(np.float32)
+    leveled_mono = _apply_gentle_opto_leveler(mono_det, sample_rate)
+
+    # Apply smooth linked opto gain ratio to both L and R without shifting stereo pan
+    n = len(mono_det)
+    block = max(1, int(round(sample_rate * 0.010)))
+    n_blk = (n + block - 1) // block
+    pad = n_blk * block - n
+    m_in_rms = np.sqrt(np.mean(np.pad(mono_det.astype(np.float64), (0, pad)).reshape(n_blk, block) ** 2, axis=1) + 1e-12)
+    m_out_rms = np.sqrt(np.mean(np.pad(leveled_mono.astype(np.float64), (0, pad)).reshape(n_blk, block) ** 2, axis=1) + 1e-12)
+    opto_ratio_blk = np.where(m_in_rms > 1e-4, np.clip(m_out_rms / m_in_rms, 0.5, 1.0), 1.0)
+    if n_blk >= 3:
+        opto_ratio_blk = np.convolve(np.pad(opto_ratio_blk, (1, 1), mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+    x_blk = (np.arange(n_blk, dtype=np.float64) + 0.5) * block
+    opto_gain = np.interp(np.arange(n, dtype=np.float64), x_blk, opto_ratio_blk).astype(np.float32)
+
+    leveled = np.stack([left * opto_gain, right * opto_gain], axis=1)
+    leveled_det = ((leveled[:, 0].astype(np.float64) + leveled[:, 1].astype(np.float64)) * math.sqrt(0.5)).astype(np.float32)
+    input_lufs = measure_integrated_lufs(leveled_det, sample_rate)
+    if not math.isfinite(input_lufs):
+        ceiling = float(10.0 ** (MASTER_PEAK_TARGET_DBFS / 20.0))
+        pk = float(np.max(np.abs(leveled)))
+        if pk > ceiling:
+            leveled = leveled * (ceiling / pk)
+        return _apply_edge_fades_2d(leveled, sample_rate, fade_ms=MASTER_FADE_MS)
+
+    desired_gain_db = max(-12.0, min(8.0, target_lufs - input_lufs))
+    abs_lr = np.maximum(np.abs(leveled[:, 0]), np.abs(leveled[:, 1]))
+    max_peak = float(np.max(abs_lr))
+    n_pblk = len(abs_lr) // block
+    if n_pblk >= 10:
+        blk_peaks = np.max(abs_lr[: n_pblk * block].reshape(n_pblk, block), axis=1)
+        active_peaks = blk_peaks[blk_peaks > 0.02]
+        p99_peak = float(np.percentile(active_peaks, 99.0)) if active_peaks.size >= 10 else max_peak
+    else:
+        p99_peak = max_peak
+
+    p99_peak_db = 20.0 * math.log10(max(1e-7, p99_peak))
+    max_peak_db = 20.0 * math.log10(max(1e-7, max_peak))
+    p99_cap = (MASTER_PEAK_TARGET_DBFS - p99_peak_db) + 1.2
+    abs_cap = (MASTER_PEAK_TARGET_DBFS - max_peak_db) + 2.2
+    applied_gain_db = min(desired_gain_db, max(0.0, min(p99_cap, abs_cap))) if desired_gain_db > 0 else desired_gain_db
+
+    scaled = leveled.astype(np.float64) * (10.0 ** (applied_gain_db / 20.0))
+    limited = _linked_lookahead_limiter_2d(
+        scaled,
+        sample_rate,
+        ceiling_dbfs=MASTER_PEAK_TARGET_DBFS,
+        attack_ms=6.0,
+        release_ms=180.0,
+    )
+    return _apply_edge_fades_2d(limited, sample_rate, fade_ms=MASTER_FADE_MS)
+
+
+def _equal_power_pan_gains(pan: float) -> Tuple[float, float]:
+    p = max(-1.0, min(1.0, float(pan or 0.0)))
+    angle = (p + 1.0) * (math.pi * 0.25)
+    return math.cos(angle), math.sin(angle)
+
+
+def _prepare_timeline_chunks(
+    chunk_items: List[Dict[str, Any]],
+    speaker_switch_pause_ms: Optional[int] = None,
+) -> Tuple[int, int, List[Dict[str, Any]]]:
+    """
+    Decode, clean, level-match (speaker-aware), and compute sample-accurate timeline positions
+    (supporting both positive pauses and negative cross-talk overlaps up to -400ms).
+    """
     decoded: List[Tuple[np.ndarray, int, Dict[str, Any]]] = []
     target_sr = 0
     for item in chunk_items:
@@ -723,26 +885,37 @@ def stitch_and_master_chunks(
         cleaned = _apply_edge_fades(cleaned, target_sr, fade_ms=CHUNK_EDGE_FADE_MS)
         decoded.append((cleaned, target_sr, item))
 
-    # Peak-safe chunk loudness matching toward median active RMS
     rms_values = [_active_rms_dbfs(s) for s, _, _ in decoded]
     peak_values = [_peak_dbfs(s) for s, _, _ in decoded]
-    valid_rms = [r for r in rms_values if r > -50.0]
-    median_rms = float(np.median(valid_rms)) if len(valid_rms) >= 2 else None
 
-    raw_pieces: List[np.ndarray] = []
-    matched_pieces: List[np.ndarray] = []
-    timings: List[Dict[str, Any]] = []
+    # Detect multi-speaker for balanced cross-speaker loudness matching
+    spk_ids = {str(item.get("speakerId") or "") for _, _, item in decoded if item.get("speakerId")}
+    is_multi_speaker = len(spk_ids) >= 2
+    max_adj_db = 6.0 if is_multi_speaker else CHUNK_LEVEL_MAX_ADJUSTMENT_DB
+
+    if is_multi_speaker:
+        per_spk_rms: Dict[str, List[float]] = {}
+        for idx, (_, _, item) in enumerate(decoded):
+            r = rms_values[idx]
+            if r > -50.0:
+                sid = str(item.get("speakerId") or "__default__")
+                per_spk_rms.setdefault(sid, []).append(r)
+        spk_medians = [float(np.median(vals)) for vals in per_spk_rms.values() if vals]
+        target_rms = float(np.median(spk_medians)) if len(spk_medians) >= 2 else None
+    else:
+        valid_rms = [r for r in rms_values if r > -50.0]
+        target_rms = float(np.median(valid_rms)) if len(valid_rms) >= 2 else None
+
+    prepared: List[Dict[str, Any]] = []
+    cursor_samples = 0
+    total_samples = 0
+    default_switch_ms = max(80, min(2000, int(speaker_switch_pause_ms))) if speaker_switch_pause_ms is not None else 260
 
     for idx, (samples, sr, item) in enumerate(decoded):
-        raw_pieces.append(samples)
-
         chunk_rms = rms_values[idx]
         chunk_peak = peak_values[idx]
-        if median_rms is not None and chunk_rms > -50.0 and chunk_peak > -80.0:
-            requested_db = max(
-                -CHUNK_LEVEL_MAX_ADJUSTMENT_DB,
-                min(CHUNK_LEVEL_MAX_ADJUSTMENT_DB, median_rms - chunk_rms),
-            )
+        if target_rms is not None and chunk_rms > -50.0 and chunk_peak > -80.0:
+            requested_db = max(-max_adj_db, min(max_adj_db, target_rms - chunk_rms))
             peak_safe_db = MASTER_PEAK_TARGET_DBFS - chunk_peak
             adjustment_db = min(requested_db, peak_safe_db)
             if abs(adjustment_db) >= 0.1:
@@ -751,38 +924,162 @@ def stitch_and_master_chunks(
                 matched = samples
         else:
             matched = samples
-        matched_pieces.append(matched)
+
+        start_sample = cursor_samples
+        end_sample = start_sample + len(samples)
+        total_samples = max(total_samples, end_sample)
 
         is_last = idx == len(decoded) - 1
         if is_last:
-            pause_ms = 0
+            actual_pause_ms = 0
+            next_cursor = end_sample
         else:
             explicit_pause = item.get("pauseAfterMs")
-            pause_ms = (
-                int(explicit_pause)
-                if (explicit_pause is not None and int(explicit_pause) > 0)
-                else get_punctuation_pause_ms(str(item.get("text", "")))
-            )
-            pause_ms = max(60, min(5000, pause_ms))
+            next_samples = decoded[idx + 1][0]
+            if explicit_pause is not None and int(explicit_pause) != 0:
+                req_ms = int(explicit_pause)
+                if req_ms < 0:
+                    req_ms = max(-400, req_ms)
+                else:
+                    req_ms = max(60, min(5000, req_ms))
+            else:
+                next_item = decoded[idx + 1][2]
+                cur_spk = item.get("speakerId")
+                nxt_spk = next_item.get("speakerId")
+                is_switch = bool(item.get("isSpeakerSwitchAfter")) or (
+                    bool(cur_spk) and bool(nxt_spk) and cur_spk != nxt_spk
+                )
+                if is_switch:
+                    req_ms = default_switch_ms
+                else:
+                    req_ms = max(60, min(5000, get_punctuation_pause_ms(str(item.get("text", "")))))
 
-        timings.append(
+            if req_ms < 0:
+                max_ov_samples = min(
+                    int(round(sr * 0.40)),
+                    int(len(samples) * 0.45),
+                    int(len(next_samples) * 0.45),
+                )
+                ov_samples = min(abs(int(round(sr * req_ms / 1000.0))), max_ov_samples)
+                next_cursor = max(start_sample + int(round(sr * 0.12)), end_sample - ov_samples)
+                actual_pause_ms = -int(round((end_sample - next_cursor) * 1000.0 / float(sr)))
+            else:
+                gap_samples = int(round(sr * req_ms / 1000.0))
+                next_cursor = end_sample + gap_samples
+                actual_pause_ms = req_ms
+                total_samples = max(total_samples, next_cursor)
+
+        prepared.append(
             {
-                "masteredSeconds": round(len(samples) / float(sr), 3),
-                "actualPauseAfterMs": pause_ms,
+                "raw": samples,
+                "matched": matched,
+                "item": item,
+                "startSample": start_sample,
+                "endSample": end_sample,
+                "timing": {
+                    "masteredSeconds": round(len(samples) / float(sr), 3),
+                    "masteredStartMs": int(round(start_sample * 1000.0 / float(sr))),
+                    "masteredEndMs": int(round(end_sample * 1000.0 / float(sr))),
+                    "actualPauseAfterMs": actual_pause_ms,
+                },
             }
         )
+        cursor_samples = next_cursor
 
-        if pause_ms > 0:
-            silence = np.zeros(int(round(sr * pause_ms / 1000.0)), dtype=np.float32)
-            raw_pieces.append(silence)
-            matched_pieces.append(silence)
+    return target_sr, max(1, total_samples), prepared
 
-    raw_full = np.concatenate(raw_pieces)
-    raw_peak = float(np.max(np.abs(raw_full))) if raw_full.size else 0.0
+
+def stitch_and_master_chunks(
+    chunk_items: List[Dict[str, Any]],
+    loudness_target: str = "youtube",
+    stereo_pan: bool = False,
+    speaker_switch_pause_ms: Optional[int] = None,
+) -> Tuple[bytes, bytes, List[Dict[str, Any]]]:
+    """
+    Each item in chunk_items:
+      { "wav_bytes": bytes, "text": str, "speed": float, "pauseAfterMs": Optional[int],
+        "speakerId": Optional[str], "speakerName": Optional[str], "pan": Optional[float],
+        "isSpeakerSwitchAfter": Optional[bool] }
+    Returns (mastered_wav_bytes, raw_wav_bytes, timing_updates[{masteredSeconds, masteredStartMs, masteredEndMs, actualPauseAfterMs}])
+    """
+    if not chunk_items:
+        raise ValueError("No chunk audio available to stitch.")
+
+    target_sr, total_samples, prepared = _prepare_timeline_chunks(
+        chunk_items, speaker_switch_pause_ms=speaker_switch_pause_ms
+    )
+
+    use_stereo = bool(stereo_pan) and any(
+        abs(float(p["item"].get("pan") or 0.0)) >= 0.01 for p in prepared
+    )
+
+    raw_mono = np.zeros(total_samples, dtype=np.float32)
+    timings: List[Dict[str, Any]] = []
+
+    if use_stereo:
+        matched_stereo = np.zeros((total_samples, 2), dtype=np.float32)
+        for p in prepared:
+            s, e = p["startSample"], p["endSample"]
+            raw_mono[s:e] += p["raw"]
+            g_l, g_r = _equal_power_pan_gains(float(p["item"].get("pan") or 0.0))
+            matched_stereo[s:e, 0] += p["matched"] * float(g_l)
+            matched_stereo[s:e, 1] += p["matched"] * float(g_r)
+            timings.append(p["timing"])
+
+        mastered_out = _master_loudness_stereo(matched_stereo, target_sr, loudness_target or "youtube")
+    else:
+        matched_mono = np.zeros(total_samples, dtype=np.float32)
+        for p in prepared:
+            s, e = p["startSample"], p["endSample"]
+            raw_mono[s:e] += p["raw"]
+            matched_mono[s:e] += p["matched"]
+            timings.append(p["timing"])
+
+        mastered_out = _master_loudness(matched_mono, target_sr, loudness_target or "youtube")
+
+    raw_peak = float(np.max(np.abs(raw_mono))) if raw_mono.size else 0.0
     if raw_peak > 0.985:
-        raw_full = (raw_full * (0.985 / raw_peak)).astype(np.float32)
+        raw_mono = (raw_mono * (0.985 / raw_peak)).astype(np.float32)
 
-    matched_full = np.concatenate(matched_pieces)
-    mastered_full = _master_loudness(matched_full, target_sr, loudness_target or "youtube")
+    return encode_pcm24_wav(mastered_out, target_sr), encode_pcm24_wav(raw_mono, target_sr), timings
 
-    return encode_pcm24_wav(mastered_full, target_sr), encode_pcm24_wav(raw_full, target_sr), timings
+
+def build_speaker_stems(
+    chunk_items: List[Dict[str, Any]],
+    loudness_target: str = "youtube",
+    speaker_switch_pause_ms: Optional[int] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Build sample-aligned, equal-length mono 24-bit WAV stems per speaker (for video editors / DAWs).
+    Returns { speakerId: { "speakerId": str, "speakerName": str, "chunkCount": int, "wav_bytes": bytes } }.
+    """
+    if not chunk_items:
+        raise ValueError("No chunk audio available to export stems.")
+
+    target_sr, total_samples, prepared = _prepare_timeline_chunks(
+        chunk_items, speaker_switch_pause_ms=speaker_switch_pause_ms
+    )
+
+    # Compute the same reference gain/ceiling across the combined mono mix so stems sum naturally
+    mix_mono = np.zeros(total_samples, dtype=np.float32)
+    speakers_meta: Dict[str, Dict[str, Any]] = {}
+    for p in prepared:
+        s, e = p["startSample"], p["endSample"]
+        mix_mono[s:e] += p["matched"]
+        sid = str(p["item"].get("speakerId") or "spk_main")
+        sname = str(p["item"].get("speakerName") or "Main Speaker")
+        if sid not in speakers_meta:
+            speakers_meta[sid] = {"speakerId": sid, "speakerName": sname, "chunkCount": 0, "buf": np.zeros(total_samples, dtype=np.float32)}
+        speakers_meta[sid]["buf"][s:e] += p["matched"]
+        speakers_meta[sid]["chunkCount"] += 1
+
+    stems_out: Dict[str, Dict[str, Any]] = {}
+    for sid, meta in speakers_meta.items():
+        mastered_stem = _master_loudness(meta["buf"], target_sr, loudness_target or "youtube")
+        stems_out[sid] = {
+            "speakerId": sid,
+            "speakerName": meta["speakerName"],
+            "chunkCount": meta["chunkCount"],
+            "wav_bytes": encode_pcm24_wav(mastered_stem, target_sr),
+        }
+    return stems_out

@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, X } from "lucide-react";
+import { CheckCircle2, User, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChunkEditorModal } from "@/components/history/ChunkEditorModal";
 import { StudioPageShell } from "@/components/layout/StudioPageShell";
@@ -12,6 +12,7 @@ import { GenerateButton } from "@/components/voiceover/GenerateButton";
 import { NormalizationApprovalPanel } from "@/components/voiceover/NormalizationApprovalPanel";
 import { ScriptInput } from "@/components/voiceover/ScriptInput";
 import { StatusPanel } from "@/components/voiceover/StatusPanel";
+import { CastPanel } from "@/components/voiceover/CastPanel";
 import { VoiceSettings } from "@/components/voiceover/VoiceSettings";
 
 export default function Home() {
@@ -80,6 +81,9 @@ export default function Home() {
             onScriptChange={ws.setScript}
             onNewProject={handleNewProjectClick}
             newProjectDisabled={ws.isGenerating || !hasWorkspaceContent}
+            speakerMode={ws.speakerMode}
+            speakers={ws.speakers}
+            onSwitchToMultiSpeaker={ws.switchToMultiSpeakerWithDetected}
           />
           <NormalizationApprovalPanel
             result={ws.normalization}
@@ -92,7 +96,72 @@ export default function Home() {
         </div>
 
         <aside className="grid content-start gap-5">
-          <VoiceSettings
+          {/* Studio Speaker Mode Toggle: Single vs Multi-Speaker Podcast */}
+          <div className="studio-card-bg flex items-center justify-between gap-2 rounded-2xl border p-2">
+            <div className="grid w-full grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={ws.isGenerating}
+                onClick={() => ws.setSpeakerMode("single")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  ws.speakerMode === "single"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
+                    : "text-studio-muted hover:bg-studio-panelSoft hover:text-studio-text"
+                }`}
+              >
+                <User size={13} />
+                Single Voice
+              </button>
+              <button
+                type="button"
+                disabled={ws.isGenerating}
+                onClick={() => ws.setSpeakerMode("multi")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  ws.speakerMode === "multi"
+                    ? "bg-studio-accent text-studio-accentContrast shadow-sm"
+                    : "text-studio-muted hover:bg-studio-panelSoft hover:text-studio-text"
+                }`}
+              >
+                <Users size={13} />
+                Multi-Speaker
+                {ws.speakerMode === "multi" && (
+                  <span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[10px] tabular-nums">
+                    {ws.speakers.length}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {ws.speakerMode === "multi" ? (
+            <CastPanel
+              script={ws.script}
+              speakers={ws.speakers}
+              profiles={ws.profiles}
+              unlabeledMode={ws.unlabeledMode}
+              stereoPan={ws.stereoPan}
+              speakerSwitchPauseMs={ws.speakerSwitchPauseMs}
+              loudnessTarget={ws.loudnessTarget}
+              styleIntensity={ws.styleIntensity}
+              inferenceTimesteps={ws.inferenceTimesteps}
+              denoiseReference={ws.denoiseReference}
+              normalizeText={ws.normalizeText}
+              error={ws.referenceRequirementError}
+              onAddSpeaker={ws.addSpeaker}
+              onUpdateSpeaker={ws.updateSpeaker}
+              onRemoveSpeaker={ws.removeSpeaker}
+              onUploadSpeakerAudio={(id, file) => void ws.uploadSpeakerAudio(id, file)}
+              onUnlabeledModeChange={ws.setUnlabeledMode}
+              onStereoPanChange={ws.setStereoPan}
+              onSpeakerSwitchPauseChange={ws.setSpeakerSwitchPauseMs}
+              onLoudnessTargetChange={ws.setLoudnessTarget}
+              onStyleIntensityChange={ws.setStyleIntensity}
+              onInferenceTimestepsChange={ws.setInferenceTimesteps}
+              onDenoiseReferenceChange={ws.setDenoiseReference}
+              onNormalizeTextChange={ws.setNormalizeText}
+            />
+          ) : (
+            <VoiceSettings
             provider={ws.provider}
             voiceMode={ws.voiceMode}
             onVoiceModeChange={ws.setVoiceMode}
@@ -130,6 +199,7 @@ export default function Home() {
               if (ws.selectedProfileId) setConfirmDeleteProfile(true);
             }}
           />
+          )}
           <GenerateButton
             disabled={ws.generateDisabled || ws.capabilityDisabled}
             loading={ws.isGenerating}

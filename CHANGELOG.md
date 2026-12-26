@@ -2,6 +2,17 @@
 
 All notable changes to **Delights Vox** are documented in this file.
 
+## [v1.1.0] - 2026-12-23
+
+### Added
+- **Multi-Speaker Podcast & Dialogue Studio:** Added `[ Single | Multi-Speaker ]` studio mode with an unlimited Cast Panel (`Host:`, `Guest:`, and Burmese speaker names), per-speaker Voice Profile / Clip / Voice Design assignment, Quick-Insert speaker chips, and automatic multi-speaker paste detection.
+- **Per-Speaker Voice Consistency & Podcast Mixing:** Isolated F0/timbre consistency baselines per speaker, speaker-switch turn pauses, cross-speaker loudness balancing, negative cross-talk overlap (`-150ms` / `-250ms`), and optional equal-power Stereo L/R soundstage panning with stereo-linked mastering.
+- **On-Demand Per-Speaker Stems & Speaker-Labeled SRT:** Added 1-click `Export Stems` (`stems/<Speaker>.wav` sample-aligned mono tracks for DAWs/video editors) and speaker-labeled / per-speaker SRT subtitle export.
+- **Segment Studio Multi-Speaker Tools:** Added per-segment speaker badges, speaker filter pills, speaker reassignment on regenerate, overlap pause presets, and `Auto-Play Next` enabled by default.
+
+### Fixed
+- **Clean Studio Mastering (`audio_dsp.py`):** Replaced minimum-phase IIR de-esser with a zero-phase `sosfiltfilt` split-band de-esser, tightened peak limiter headroom cap (`<= 2.2 dB` GR, `-1.2 dBFS` ceiling), and added C1-smooth lookahead gain envelopes to eliminate rasp/distortion on loud speech peaks.
+
 ## [v1.0.4] - 2026-12-22
 
 ### Architecture & Local Engine

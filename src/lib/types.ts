@@ -6,6 +6,8 @@ export type VoiceProvider = "voxcpm2";
 export type OutputFormat = "wav" | "mp3";
 export type CloneMode = "balanced" | "high_fidelity";
 export type LoudnessTarget = "raw" | "youtube" | "podcast";
+export type SpeakerMode = "single" | "multi";
+export type UnlabeledSpeakerMode = "continue" | "main";
 export type JobStatus = "generating" | "completed" | "failed";
 export type LanguageCode = "unknown" | "my" | "en" | "zh" | "ja" | "ko" | "yue" | "de" | "fr" | "ru" | "pt" | "es" | "it" | "mixed_supported";
 export type CapabilityLevel = "demo" | "baseline" | "production";
@@ -112,6 +114,22 @@ export interface ListeningReview {
   updatedAt: string;
 }
 
+
+export interface SpeakerConfig {
+  id: string;
+  name: string;
+  color?: string;
+  voiceMode: "clone" | "design";
+  voiceProfileId?: string;
+  voiceDescription?: string;
+  referenceAudio?: ReferenceAudioPayload;
+  referenceText?: string;
+  speed: number;
+  emotion: VoiceEmotion;
+  cloneStrength: number;
+  pan: number;
+}
+
 export interface GenerateVoiceRequest {
   title?: string;
   script: string;
@@ -134,6 +152,11 @@ export interface GenerateVoiceRequest {
   approvedNormalizedScript?: string;
   lexiconRevision?: string;
   normalizationApproved?: boolean;
+  speakerMode?: SpeakerMode;
+  speakers?: SpeakerConfig[];
+  unlabeledMode?: UnlabeledSpeakerMode;
+  stereoPan?: boolean;
+  speakerSwitchPauseMs?: number;
 }
 
 export interface GenerateVoiceInput extends GenerateVoiceRequest {
@@ -192,6 +215,11 @@ export interface JobRecord {
   totalChunks?: number;
   progressMessage?: string;
   voiceProfileId?: string;
+  speakerMode?: SpeakerMode;
+  speakers?: SpeakerConfig[];
+  unlabeledMode?: UnlabeledSpeakerMode;
+  stereoPan?: boolean;
+  speakerSwitchPauseMs?: number;
   lexiconRevision?: string;
   normalizationChanges?: number;
   referenceQualityScore?: number;

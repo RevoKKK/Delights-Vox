@@ -1,19 +1,22 @@
 "use client";
 
-import { BookPlus, Check, Gauge, History, ListMusic, Merge, Pause, Play, RefreshCw, Scissors, Search, Sparkles, Square, Timer, X } from "lucide-react";
+import { BookPlus, Check, Gauge, History, ListMusic, Merge, Pause, Play, RefreshCw, Scissors, Search, Sparkles, Square, Timer, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EMOTION_PRESETS,
   normalizeVoiceEmotion,
   VOCALIZATION_PRESETS
 } from "@/lib/script/emotion-tags";
-import type { VoiceEmotion, VoiceVocalization } from "@/lib/types";
+import { getSpeakerColorStyle } from "@/lib/script/dialogue-utils";
+import type { SpeakerConfig, VoiceEmotion, VoiceVocalization } from "@/lib/types";
 
 interface ChunkTakeItem {
   id: number;
   file: string;
   text: string;
   emotion: VoiceEmotion;
+  speakerId?: string;
+  speakerName?: string;
   vocalizations?: VoiceVocalization[];
   trailingVocalizations?: VoiceVocalization[];
   seed: number;
@@ -31,6 +34,8 @@ interface ChunkItem {
   text: string;
   file: string;
   emotion?: VoiceEmotion;
+  speakerId?: string;
+  speakerName?: string;
   vocalizations?: VoiceVocalization[];
   trailingVocalizations?: VoiceVocalization[];
   pauseAfterMs?: number;
@@ -69,6 +74,8 @@ const INLINE_PAUSE_PRESETS = [
 const INLINE_PAUSE_COUNT_REGEX = /\[pause(?:\s+\d+(?:\.\d+)?\s*(?:ms|s)?)?\]/gi;
 const CHUNK_PAUSE_OPTIONS = [
   { value: "", label: "Auto" },
+  { value: "-250", label: "Overlap -0.25s" },
+  { value: "-150", label: "Overlap -0.15s" },
   { value: "300", label: "0.3s" },
   { value: "500", label: "0.5s" },
   { value: "800", label: "0.8s" },
@@ -104,6 +111,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
   const [chunkEmotions, setChunkEmotions] = useState<Record<number, VoiceEmotion>>({});
   const [chunkVocalizations, setChunkVocalizations] = useState<Record<number, VoiceVocalization[]>>({});
   const [chunkSpeeds, setChunkSpeeds] = useState<Record<number, number>>({});
+  const [projectSpeakers, setProjectSpeakers] = useState<SpeakerConfig[]>([]);
+  const [chunkSpeakers, setChunkSpeakers] = useState<Record<number, string>>({});
+  const [speakerFilter, setSpeakerFilter] = useState<string>("all");
   const [openCuePickerIndex, setOpenCuePickerIndex] = useState<number | null>(null);
   const [chunksLoading, setChunksLoading] = useState(true);
   const [chunksError, setChunksError] = useState("");
@@ -174,27 +184,31 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     void (async () => {
       try {
         const response = await fetch(`/api/history/${encodeURIComponent(job.id)}/chunks`, { cache: "no-store" });
-        const data = (await response.json()) as { available?: boolean; chunks?: ChunkItem[]; error?: string };
+        const data = (await response.json()) as { available?: boolean; chunks?: ChunkItem[]; speakers?: SpeakerConfig[]; error?: string };
         if (cancelled) return;
         if (!response.ok || !data.available || !data.chunks?.length) {
           setChunksError("No saved audio segments were found for this project yet.");
           return;
         }
         setChunks(data.chunks);
+        setProjectSpeakers(Array.isArray(data.speakers) ? data.speakers : []);
         const textMap: Record<number, string> = {};
         const emotionMap: Record<number, VoiceEmotion> = {};
         const cueMap: Record<number, VoiceVocalization[]> = {};
         const speedMap: Record<number, number> = {};
+        const spkMap: Record<number, string> = {};
         for (const item of data.chunks) {
           textMap[item.index] = item.text;
           emotionMap[item.index] = normalizeVoiceEmotion(item.emotion);
           cueMap[item.index] = item.vocalizations ? [...item.vocalizations] : [];
           speedMap[item.index] = normalizeSpeedValue(item.speed);
+          if (item.speakerId) spkMap[item.index] = item.speakerId;
         }
         setChunkTexts(textMap);
         setChunkEmotions(emotionMap);
         setChunkVocalizations(cueMap);
         setChunkSpeeds(speedMap);
+        setChunkSpeakers(spkMap);
       } catch {
         if (!cancelled) setChunksError("Could not load segments for this job.");
       } finally {
@@ -282,6 +296,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     }
     const emotion = chunkEmotions[index] ?? normalizeVoiceEmotion(currentChunk?.emotion);
     const vocalizations = chunkVocalizations[index] ?? [];
+    const speakerId = chunkSpeakers[index] ?? currentChunk?.speakerId;
     setChunksStatus(`Regenerating segment #${index + 1} [${emotion}] and re-merging master WAV...`);
 
     try {
@@ -293,7 +308,8 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
           body: JSON.stringify({
             text: draftText,
             emotion,
-            vocalizations
+            vocalizations,
+            speakerId
           })
         }
       );
@@ -314,6 +330,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
         setChunkEmotions((prev) => ({ ...prev, [index]: normalizeVoiceEmotion(data.chunk!.emotion) }));
         setChunkVocalizations((prev) => ({ ...prev, [index]: data.chunk!.vocalizations ?? [] }));
         setChunkSpeeds((prev) => ({ ...prev, [index]: normalizeSpeedValue(data.chunk!.speed) }));
+        if (data.chunk.speakerId) {
+          setChunkSpeakers((prev) => ({ ...prev, [index]: data.chunk!.speakerId! }));
+        }
       }
       setChunkAudioVersions((prev) => ({ ...prev, [index]: now }));
       onMasterAudioUpdated(job.id, now);
@@ -405,7 +424,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     setChunksError("");
     setChunksStatus(
       nextPauseMs
-        ? `Setting pause after segment #${index + 1} to ${(nextPauseMs / 1000).toFixed(1)}s and re-merging master WAV...`
+        ? nextPauseMs < 0
+          ? `Setting overlap after segment #${index + 1} to ${nextPauseMs}ms and re-merging master WAV...`
+          : `Setting pause after segment #${index + 1} to ${(nextPauseMs / 1000).toFixed(1)}s and re-merging master WAV...`
         : `Resetting pause after segment #${index + 1} to Auto and re-merging master WAV...`
     );
 
@@ -429,7 +450,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
       onMasterAudioUpdated(job.id, now);
       setChunksStatus(
         nextPauseMs
-          ? `Pause after segment #${index + 1} set to ${(nextPauseMs / 1000).toFixed(1)}s. Master audio re-merged.`
+          ? nextPauseMs < 0
+            ? `Overlap after segment #${index + 1} set to ${nextPauseMs}ms. Master audio re-merged.`
+            : `Pause after segment #${index + 1} set to ${(nextPauseMs / 1000).toFixed(1)}s. Master audio re-merged.`
           : `Pause after segment #${index + 1} reset to Auto. Master audio re-merged.`
       );
     } catch (caught) {
@@ -664,6 +687,27 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
   const baselinePool = neutralChunks.length > 0 ? neutralChunks : chunks;
   const medianCps = medianValue(baselinePool.map((c) => c.charsPerSecond).filter((v) => v > 0));
   const medianF0 = medianValue(baselinePool.map((c) => c.medianF0Hz).filter((v) => v > 0));
+
+  const speakerIndexMap = new Map<string, number>();
+  projectSpeakers.forEach((s, idx) => speakerIndexMap.set(s.id, idx));
+
+  const perSpeakerBaseline = new Map<string, { cps: number; f0: number }>();
+  if (projectSpeakers.length >= 2) {
+    for (const sp of projectSpeakers) {
+      const spNeutral = baselinePool.filter((c) => c.speakerId === sp.id);
+      const pool = spNeutral.length > 0 ? spNeutral : chunks.filter((c) => c.speakerId === sp.id);
+      perSpeakerBaseline.set(sp.id, {
+        cps: medianValue(pool.map((c) => c.charsPerSecond).filter((v) => v > 0)),
+        f0: medianValue(pool.map((c) => c.medianF0Hz).filter((v) => v > 0))
+      });
+    }
+  }
+  const getChunkBaselines = (chunk: ChunkItem) => {
+    if (chunk.speakerId && perSpeakerBaseline.has(chunk.speakerId)) {
+      return perSpeakerBaseline.get(chunk.speakerId)!;
+    }
+    return { cps: medianCps, f0: medianF0 };
+  };
   const modalBusy =
     regeneratingIndex !== null ||
     switchingKey !== null ||
@@ -676,10 +720,12 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     const draft = chunkTexts[chunk.index] ?? chunk.text;
     const emo = chunkEmotions[chunk.index] ?? normalizeVoiceEmotion(chunk.emotion);
     const cues = chunkVocalizations[chunk.index] ?? [];
+    const spk = chunkSpeakers[chunk.index] ?? chunk.speakerId;
     return (
       draft.trim() !== chunk.text.trim() ||
       emo !== normalizeVoiceEmotion(chunk.emotion) ||
-      cues.join(",") !== (chunk.vocalizations ?? []).join(",")
+      cues.join(",") !== (chunk.vocalizations ?? []).join(",") ||
+      (Boolean(chunk.speakerId) && spk !== chunk.speakerId)
     );
   };
 
@@ -687,10 +733,11 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     if (chunk.qaWarning) return true;
     const expressive = isExpressiveChunk(chunk);
     if (expressive) return false;
+    const base = getChunkBaselines(chunk);
     const paceDrift =
-      medianCps > 0 ? Math.max(chunk.charsPerSecond / medianCps, medianCps / chunk.charsPerSecond) : 1;
+      base.cps > 0 ? Math.max(chunk.charsPerSecond / base.cps, base.cps / chunk.charsPerSecond) : 1;
     const pitchSemitones =
-      medianF0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / medianF0)) : 0;
+      base.f0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / base.f0)) : 0;
     return paceDrift > 1.22 || pitchSemitones > 2.2;
   };
 
@@ -704,6 +751,7 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
     if (filterMode === "flagged" && !isChunkFlagged(chunk)) return false;
     if (filterMode === "edited" && !isChunkEdited(chunk)) return false;
     if (filterMode === "expressive" && !isExpressiveChunk(chunk)) return false;
+    if (speakerFilter !== "all" && chunk.speakerId !== speakerFilter) return false;
     if (trimmedSearch) {
       const txt = (chunkTexts[chunk.index] ?? chunk.text).toLowerCase();
       const numMatch = `#${chunk.index + 1}` === trimmedSearch || String(chunk.index + 1) === trimmedSearch;
@@ -948,6 +996,45 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
               </div>
             </div>
 
+            {projectSpeakers.length >= 2 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-studio-muted">
+                  <Users size={11} />
+                  Speaker:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSpeakerFilter("all")}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                    speakerFilter === "all"
+                      ? "border-studio-accent/50 bg-studio-accent/15 text-studio-accent"
+                      : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
+                  }`}
+                >
+                  All
+                </button>
+                {projectSpeakers.map((sp, idx) => {
+                  const color = getSpeakerColorStyle(sp.color, idx);
+                  const count = chunks.filter((c) => c.speakerId === sp.id).length;
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => setSpeakerFilter(sp.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                        speakerFilter === sp.id
+                          ? color.badge
+                          : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
+                      {sp.name} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="relative">
               <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-studio-muted" />
               <input
@@ -974,10 +1061,16 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
           {chunksLoading && <p className="py-6 text-center text-sm text-studio-muted">Loading segments...</p>}
           {visibleChunks.map((chunk) => {
             const expressive = isExpressiveChunk(chunk);
+            const cardBase = getChunkBaselines(chunk);
             const paceDrift =
-              medianCps > 0 ? Math.max(chunk.charsPerSecond / medianCps, medianCps / chunk.charsPerSecond) : 1;
+              cardBase.cps > 0 ? Math.max(chunk.charsPerSecond / cardBase.cps, cardBase.cps / chunk.charsPerSecond) : 1;
             const pitchSemitones =
-              medianF0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / medianF0)) : 0;
+              cardBase.f0 > 0 && chunk.medianF0Hz > 0 ? Math.abs(12 * Math.log2(chunk.medianF0Hz / cardBase.f0)) : 0;
+            const selectedSpeakerId = chunkSpeakers[chunk.index] ?? chunk.speakerId ?? "";
+            const spkObj = projectSpeakers.find((s) => s.id === (chunk.speakerId || selectedSpeakerId));
+            const spkColor = spkObj
+              ? getSpeakerColorStyle(spkObj.color, speakerIndexMap.get(spkObj.id) ?? 0)
+              : null;
             const flagged = Boolean(chunk.qaWarning) || (!expressive && (paceDrift > 1.22 || pitchSemitones > 2.2));
             const isBusy = regeneratingIndex === chunk.index;
             const isApplyingSpeed = applyingSpeedIndex === chunk.index;
@@ -1013,6 +1106,16 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
                     <span className="rounded-full bg-studio-accent/15 px-2.5 py-0.5 font-bold text-studio-accent">
                       #{chunk.index + 1}
                     </span>
+                    {chunk.speakerName && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold ${
+                          spkColor ? spkColor.badge : "studio-soft-chip-bg text-studio-text"
+                        }`}
+                      >
+                        {spkColor && <span className={`h-1.5 w-1.5 rounded-full ${spkColor.dot}`} />}
+                        {chunk.speakerName}
+                      </span>
+                    )}
                     <span className="studio-soft-chip-bg rounded-full border px-2 py-0.5 font-semibold text-studio-text">
                       Take #{activeTakeId}
                     </span>
@@ -1033,7 +1136,9 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
                     )}
                     {chunk.pauseAfterMs ? (
                       <span className="studio-soft-chip-bg rounded-full border px-2 py-0.5 text-studio-muted">
-                        pause {(chunk.pauseAfterMs / 1000).toFixed(1)}s
+                        {chunk.pauseAfterMs < 0
+                          ? `overlap ${chunk.pauseAfterMs}ms`
+                          : `pause ${(chunk.pauseAfterMs / 1000).toFixed(1)}s`}
                       </span>
                     ) : null}
                     <span className="tabular-nums text-studio-muted">{chunk.seconds.toFixed(1)}s</span>
@@ -1180,6 +1285,26 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
                       </optgroup>
                     </select>
                   </label>
+
+                  {projectSpeakers.length >= 2 && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-studio-muted">
+                      <span>Speaker</span>
+                      <select
+                        value={selectedSpeakerId}
+                        disabled={modalBusy}
+                        onChange={(event) =>
+                          setChunkSpeakers((prev) => ({ ...prev, [chunk.index]: event.target.value }))
+                        }
+                        className="studio-control-bg rounded-xl border px-2.5 py-1 text-xs font-semibold text-studio-text outline-none focus:border-studio-accent"
+                      >
+                        {projectSpeakers.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
 
                   {chunk.index < chunks.length - 1 && (
                     <label className="inline-flex items-center gap-1.5 text-xs font-medium text-studio-muted">

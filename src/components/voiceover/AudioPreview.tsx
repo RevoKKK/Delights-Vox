@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileText, FolderOpen, Layers, Pause, Play, Volume2 } from "lucide-react";
+import { Download, FileText, FolderOpen, Layers, Loader2, Pause, Play, Users, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface AudioResult {
@@ -10,6 +10,7 @@ interface AudioResult {
   provider: string;
   createdAt: string;
   loudnessTarget?: "raw" | "youtube" | "podcast";
+  speakerMode?: "single" | "multi";
 }
 
 function loudnessBadgeLabel(target?: string): string {
@@ -52,6 +53,9 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [includeSpeakerSrt, setIncludeSpeakerSrt] = useState(true);
+  const [exportingStems, setExportingStems] = useState(false);
+  const [stemsMessage, setStemsMessage] = useState("");
 
   // Reset timeline ONLY when a new audio file or refreshed master version loads
   useEffect(() => {
@@ -166,12 +170,34 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
 
   function handleDownloadSrt(preset: "youtube" | "tiktok") {
     if (!result?.jobId) return;
+    const isMulti = result.speakerMode === "multi";
+    const qs = new URLSearchParams({ preset });
+    if (isMulti && includeSpeakerSrt) qs.set("includeSpeaker", "true");
     const link = document.createElement("a");
-    link.href = `/api/history/${encodeURIComponent(result.jobId)}/srt?preset=${preset}`;
+    link.href = `/api/history/${encodeURIComponent(result.jobId)}/srt?${qs.toString()}`;
     link.download = `${(result.filename || "delights-vox").replace(/\.[^.]+$/, "")}_${preset}.srt`;
     document.body.appendChild(link);
     link.click();
     link.remove();
+  }
+
+  async function handleExportStems() {
+    if (!result?.jobId || exportingStems) return;
+    setExportingStems(true);
+    setStemsMessage("");
+    try {
+      const res = await fetch(`/api/history/${encodeURIComponent(result.jobId)}/stems`, { method: "POST" });
+      const data = (await res.json()) as { ok?: boolean; stems?: Array<{ filename: string }>; detail?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.detail || "Could not export speaker stems.");
+      }
+      const names = (data.stems || []).map((s) => s.filename).join(", ");
+      setStemsMessage(`Exported ${data.stems?.length || 0} stems to project stems/ folder (${names}).`);
+    } catch (err) {
+      setStemsMessage(err instanceof Error ? err.message : "Could not export speaker stems.");
+    } finally {
+      setExportingStems(false);
+    }
   }
 
   const formattedDate = result ? formatReadableTimestamp(result.createdAt) : "";
@@ -330,6 +356,36 @@ export function AudioPreview({ result, onOpenChunks }: AudioPreviewProps) {
                 </>
               )}
             </div>
+
+            {result.jobId && result.speakerMode === "multi" && (
+              <div className="grid gap-2 border-t border-studio-border/60 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-studio-muted">
+                    <input
+                      type="checkbox"
+                      checked={includeSpeakerSrt}
+                      onChange={(e) => setIncludeSpeakerSrt(e.target.checked)}
+                    />
+                    Include speaker names in SRT
+                  </label>
+                  <button
+                    type="button"
+                    disabled={exportingStems}
+                    onClick={() => void handleExportStems()}
+                    className="studio-soft-chip-bg inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold text-studio-text transition hover:border-studio-accent/60 hover:text-studio-accent disabled:opacity-50"
+                    title="Export sample-aligned per-speaker WAV stems into project stems/ folder"
+                  >
+                    {exportingStems ? <Loader2 size={12} className="animate-spin" /> : <Users size={12} />}
+                    {exportingStems ? "Exporting..." : "Export Stems"}
+                  </button>
+                </div>
+                {stemsMessage && (
+                  <p className="rounded-lg border border-studio-accent/30 bg-studio-accent/10 px-2.5 py-1.5 text-[11px] font-medium text-studio-accent">
+                    {stemsMessage}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Clean Compact Footer Metadata */}

@@ -27,6 +27,7 @@ from .audio_dsp import (
     decode_wav_mono,
     encode_pcm24_wav,
     measure_wav_metrics,
+    build_speaker_stems,
     stitch_and_master_chunks,
     time_stretch_wav_bytes,
 )
@@ -38,6 +39,7 @@ from .emotion_tags_and_chunker import (
     normalize_style_intensity,
     normalize_voice_emotion,
     parse_voice_vocalization,
+    split_dialogue_script_into_chunks,
     split_tagged_script_into_chunks,
     strip_inline_emotion_tags,
 )
@@ -450,13 +452,20 @@ def _build_checkpoint_key(
     steps: int,
     denoise: bool,
     normalize_txt: bool,
+    speakers_sig: str = "",
 ) -> str:
-    identity = ref_data_url or (voice_description or "").strip() or "delights-vox"
+    identity = speakers_sig or ref_data_url or (voice_description or "").strip() or "delights-vox"
     serialized = "\n<<<CHUNK>>>\n".join(
-        f"{c.get('emotion', 'neutral')}|{c.get('pauseAfterMs') or ''}|{c.get('text', '')}" for c in chunks
+        (
+            f"{c.get('speakerId', '')}|{c.get('emotion', 'neutral')}|{c.get('pauseAfterMs') or ''}|{c.get('text', '')}"
+            if speakers_sig
+            else f"{c.get('emotion', 'neutral')}|{c.get('pauseAfterMs') or ''}|{c.get('text', '')}"
+        )
+        for c in chunks
     )
     h = hashlib.sha256()
-    for part in ("v3:", identity, "|", str(seed), "|", intensity, "|", str(steps), "|", str(denoise), "|", str(normalize_txt), "|", serialized):
+    prefix = "v4-multi:" if speakers_sig else "v3:"
+    for part in (prefix, identity, "|", str(seed), "|", intensity, "|", str(steps), "|", str(denoise), "|", str(normalize_txt), "|", serialized):
         h.update(part.encode("utf-8"))
     return h.hexdigest()[:24]
 
@@ -887,6 +896,69 @@ def _read_manifest_reference_b64(job_id: str, manifest: Dict[str, Any]) -> Tuple
     return None, None, None
 
 
+
+def _resolve_speaker_voice_for_manifest(
+    job_id: str,
+    manifest: Dict[str, Any],
+    speaker_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve synthesis voice config for either a specific cast speaker or the default single-speaker voice."""
+    speakers = manifest.get("speakers") or []
+    spk_cfg = None
+    if speaker_id and isinstance(speakers, list):
+        spk_cfg = next((s for s in speakers if isinstance(s, dict) and s.get("id") == speaker_id), None)
+    if spk_cfg is None and manifest.get("speakerMode") == "multi" and isinstance(speakers, list) and speakers:
+        spk_cfg = speakers[0]
+
+    if spk_cfg is not None:
+        ref_b64: Optional[str] = None
+        ref_mime: Optional[str] = spk_cfg.get("referenceMimeType") or "audio/wav"
+        ref_fname: Optional[str] = spk_cfg.get("referenceFilename") or spk_cfg.get("referenceFile") or "reference.wav"
+        pdir = _find_project_dir(job_id)
+        ref_file = spk_cfg.get("referenceFile")
+        if pdir and ref_file:
+            rp = _chunks_dir(pdir) / Path(str(ref_file)).name
+            if rp.exists():
+                ref_b64 = base64.b64encode(rp.read_bytes()).decode("ascii")
+        if not ref_b64 and spk_cfg.get("voiceProfileId"):
+            prof = get_voice_profile_with_audio(str(spk_cfg["voiceProfileId"]))
+            if prof and isinstance(prof.get("referenceAudio"), dict):
+                data_url = str(prof["referenceAudio"].get("dataUrl", ""))
+                if data_url.startswith("data:audio/"):
+                    ref_mime, ref_b64, _ = _decode_data_url_b64(data_url)
+                    ref_fname = str(prof["referenceAudio"].get("filename") or ref_fname)
+        ref_ext = Path(str(ref_fname or "reference.wav")).suffix.lower() or ".wav"
+        return {
+            "speakerId": spk_cfg.get("id"),
+            "speakerName": spk_cfg.get("name") or "Speaker",
+            "refAudioB64": ref_b64,
+            "refMime": ref_mime,
+            "refExt": ref_ext,
+            "refText": str(spk_cfg.get("referenceText") or "").strip(),
+            "voiceDescription": str(spk_cfg.get("voiceDescription") or "").strip(),
+            "speed": clamp_chunk_speed(spk_cfg.get("speed") if spk_cfg.get("speed") is not None else manifest.get("speed")),
+            "cloneStrength": max(1.0, min(3.0, float(spk_cfg.get("cloneStrength") or manifest.get("cloneStrength") or 2.0))),
+            "consistencySeed": int(spk_cfg.get("consistencySeed") or manifest.get("consistencySeed") or 42),
+            "pan": float(spk_cfg.get("pan") or 0.0),
+        }
+
+    ref_b64, ref_mime, ref_fname = _read_manifest_reference_b64(job_id, manifest)
+    ref_ext = Path(str(ref_fname or "reference.wav")).suffix.lower() or ".wav"
+    return {
+        "speakerId": speaker_id,
+        "speakerName": None,
+        "refAudioB64": ref_b64,
+        "refMime": ref_mime,
+        "refExt": ref_ext,
+        "refText": str(manifest.get("referenceText") or "").strip(),
+        "voiceDescription": str(manifest.get("voiceDescription") or "").strip(),
+        "speed": clamp_chunk_speed(manifest.get("speed")),
+        "cloneStrength": max(1.0, min(3.0, float(manifest.get("cloneStrength") or 2.0))),
+        "consistencySeed": int(manifest.get("consistencySeed") or 42),
+        "pan": 0.0,
+    }
+
+
 def _invoke_synth(
     text: str,
     control: str = "",
@@ -948,26 +1020,50 @@ def _restitch_project_from_manifest(job_id: str, manifest: Dict[str, Any]) -> No
         _write_chunk_manifest(job_id, manifest)
         return
 
+    pan_by_spk = {
+        str(s.get("id")): float(s.get("pan") or 0.0)
+        for s in (manifest.get("speakers") or [])
+        if isinstance(s, dict) and s.get("id")
+    }
+    chunk_list = manifest.get("chunks", [])
+    for i in range(len(chunk_list)):
+        if i + 1 < len(chunk_list):
+            cur_sid = chunk_list[i].get("speakerId")
+            nxt_sid = chunk_list[i + 1].get("speakerId")
+            chunk_list[i]["isSpeakerSwitchAfter"] = bool(cur_sid and nxt_sid and cur_sid != nxt_sid)
+        else:
+            chunk_list[i]["isSpeakerSwitchAfter"] = False
+
     items: List[Dict[str, Any]] = []
-    for ch in manifest.get("chunks", []):
+    for ch in chunk_list:
         wav_path = _resolve_chunk_wav_path(job_id, ch["file"])
         if not wav_path.exists():
             raise HTTPException(status_code=404, detail=f"Missing chunk audio: {ch['file']}")
+        sid = ch.get("speakerId")
         items.append(
             {
                 "wav_bytes": wav_path.read_bytes(),
                 "text": ch.get("text", ""),
                 "speed": ch.get("speed", 1.0),
                 "pauseAfterMs": ch.get("pauseAfterMs"),
+                "speakerId": sid,
+                "speakerName": ch.get("speakerName"),
+                "pan": pan_by_spk.get(str(sid), 0.0) if sid else 0.0,
+                "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
             }
         )
     mastered_wav, raw_wav, timings = stitch_and_master_chunks(
-        items, loudness_target=manifest.get("loudnessTarget") or "youtube"
+        items,
+        loudness_target=manifest.get("loudnessTarget") or "youtube",
+        stereo_pan=bool(manifest.get("stereoPan", False)),
+        speaker_switch_pause_ms=manifest.get("speakerSwitchPauseMs"),
     )
     _atomic_write_bytes(_safe_inside(pdir, audio_file), mastered_wav)
     _atomic_write_bytes(_studio_dir(pdir) / "raw.wav", raw_wav)
-    for ch, t in zip(manifest["chunks"], timings):
+    for ch, t in zip(chunk_list, timings):
         ch["masteredSeconds"] = t["masteredSeconds"]
+        ch["masteredStartMs"] = t.get("masteredStartMs")
+        ch["masteredEndMs"] = t.get("masteredEndMs")
         ch["actualPauseAfterMs"] = t["actualPauseAfterMs"]
     _write_chunk_manifest(job_id, manifest)
 
@@ -987,6 +1083,21 @@ def _prune_chunk_takes(job_id: str, entry: Dict[str, Any]) -> None:
 
 
 # --- Background Generation Worker (v1.0.2 Parity: Consistency Guard + Checkpoint Resume + Instant Cancel) ---
+
+
+class SpeakerConfigPayload(BaseModel):
+    id: str
+    name: str
+    color: Optional[str] = None
+    voiceMode: Optional[str] = "clone"
+    voiceProfileId: Optional[str] = None
+    voiceDescription: Optional[str] = ""
+    referenceAudio: Optional[Dict[str, Any]] = None
+    referenceText: Optional[str] = ""
+    speed: Optional[float] = 1.0
+    emotion: Optional[str] = "neutral"
+    cloneStrength: Optional[float] = 2.0
+    pan: Optional[float] = 0.0
 
 
 class GenerateRequestPayload(BaseModel):
@@ -1011,6 +1122,11 @@ class GenerateRequestPayload(BaseModel):
     approvedNormalizedScript: Optional[str] = None
     lexiconRevision: Optional[str] = None
     normalizationApproved: Optional[bool] = None
+    speakerMode: Optional[str] = "single"
+    speakers: Optional[List[SpeakerConfigPayload]] = None
+    unlabeledMode: Optional[str] = "continue"
+    stereoPan: Optional[bool] = False
+    speakerSwitchPauseMs: Optional[int] = 260
 
 
 def _run_generation_worker(
@@ -1023,6 +1139,7 @@ def _run_generation_worker(
     ref_bytes: Optional[bytes],
     ref_text: str,
     cancel_evt: threading.Event,
+    resolved_speakers: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
     job_id = base_job["id"]
     completed_count = 0
@@ -1036,15 +1153,6 @@ def _run_generation_worker(
         cdir = _chunks_dir(pdir)
         cdir.mkdir(parents=True, exist_ok=True)
 
-        saved_ref_file: Optional[str] = None
-        ref_ext = ".wav"
-        if ref_bytes:
-            ext = Path(_sanitize_project_segment(ref_filename or "reference.wav")).suffix.lower() or ".wav"
-            if ext in (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"):
-                ref_ext = ext
-            saved_ref_file = f"reference{ref_ext}"
-            _atomic_write_bytes(cdir / saved_ref_file, ref_bytes)
-
         default_emotion = normalize_voice_emotion(base_job.get("emotion"))
         style_intensity = normalize_style_intensity(base_job.get("styleIntensity"))
         base_speed = clamp_chunk_speed(base_job.get("speed"))
@@ -1055,26 +1163,172 @@ def _run_generation_worker(
         normalize_txt = bool(base_job.get("normalizeText", True))
         voice_desc = (base_job.get("voiceDescription") or "").strip()
         loudness_target = base_job.get("loudnessTarget") or "youtube"
+        speaker_mode = "multi" if (base_job.get("speakerMode") == "multi" and resolved_speakers) else "single"
+        stereo_pan = bool(base_job.get("stereoPan", False)) if speaker_mode == "multi" else False
+        speaker_switch_pause_ms = (
+            max(80, min(2000, int(base_job.get("speakerSwitchPauseMs") or 260)))
+            if speaker_mode == "multi"
+            else None
+        )
+        unlabeled_mode = "main" if base_job.get("unlabeledMode") == "main" else "continue"
 
-        # Deterministic voice seed matching v1.0.2 (constant across all chunks!)
+        saved_ref_file: Optional[str] = None
+        ref_ext = ".wav"
+        if ref_bytes:
+            ext = Path(_sanitize_project_segment(ref_filename or "reference.wav")).suffix.lower() or ".wav"
+            if ext in (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"):
+                ref_ext = ext
+            saved_ref_file = f"reference{ref_ext}"
+            _atomic_write_bytes(cdir / saved_ref_file, ref_bytes)
+
         consistency_seed = _stable_voice_seed(
             ref_data_url, voice_desc, clone_mode, cfg_val, default_emotion, style_intensity, base_speed
         )
 
+        # Prepare per-speaker runtime contexts & manifest entries
+        spk_runtime: Dict[str, Dict[str, Any]] = {}
+        manifest_speakers: List[Dict[str, Any]] = []
+        speakers_sig_parts: List[str] = []
+
+        if speaker_mode == "multi" and resolved_speakers:
+            for spk_idx, spk in enumerate(resolved_speakers):
+                sid = str(spk["id"])
+                sname = str(spk["name"])
+                s_bytes = spk.get("refBytes")
+                s_fname = spk.get("refFilename") or "reference.wav"
+                s_mime = spk.get("refMime") or "audio/wav"
+                s_b64 = spk.get("refAudioB64")
+                s_data_url = spk.get("refDataUrl")
+                s_desc = str(spk.get("voiceDescription") or "").strip()
+                s_ref_text = str(spk.get("referenceText") or "").strip()
+                s_speed = clamp_chunk_speed(spk.get("speed"))
+                s_emo = normalize_voice_emotion(spk.get("emotion") or default_emotion)
+                s_cfg = max(1.0, min(3.0, float(spk.get("cloneStrength") or cfg_val)))
+                s_pan = max(-0.5, min(0.5, float(spk.get("pan") or 0.0)))
+                s_ext = ".wav"
+                s_saved_file: Optional[str] = None
+                if s_bytes:
+                    ext = Path(_sanitize_project_segment(s_fname)).suffix.lower() or ".wav"
+                    if ext in (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"):
+                        s_ext = ext
+                    safe_sid = re.sub(r"[^a-zA-Z0-9_-]+", "_", sid)[:32] or f"spk_{spk_idx + 1}"
+                    s_saved_file = f"ref_{safe_sid}{s_ext}"
+                    _atomic_write_bytes(cdir / s_saved_file, s_bytes)
+
+                s_seed = _stable_voice_seed(s_data_url, s_desc, clone_mode, s_cfg, s_emo, style_intensity, s_speed)
+                s_timbre: List[float] = []
+                if s_bytes:
+                    try:
+                        _smp, _sr = decode_wav_mono(s_bytes)
+                        s_timbre = compute_timbre_fingerprint(_smp, _sr)
+                    except Exception:
+                        s_timbre = []
+
+                spk_runtime[sid] = {
+                    "id": sid,
+                    "name": sname,
+                    "refAudioB64": s_b64,
+                    "refExt": s_ext,
+                    "refText": s_ref_text,
+                    "voiceDescription": s_desc,
+                    "speed": s_speed,
+                    "emotion": s_emo,
+                    "cloneStrength": s_cfg,
+                    "consistencySeed": s_seed,
+                    "pan": s_pan,
+                    "referenceTimbre": s_timbre,
+                }
+                manifest_speakers.append(
+                    {
+                        "id": sid,
+                        "name": sname,
+                        "color": spk.get("color"),
+                        "voiceMode": spk.get("voiceMode") or ("clone" if s_b64 else "design"),
+                        "voiceProfileId": spk.get("voiceProfileId") or None,
+                        "voiceDescription": s_desc or None,
+                        "referenceFile": s_saved_file,
+                        "referenceFilename": s_fname if s_saved_file else None,
+                        "referenceMimeType": s_mime if s_saved_file else None,
+                        "referenceText": s_ref_text or None,
+                        "speed": s_speed,
+                        "emotion": s_emo,
+                        "cloneStrength": s_cfg,
+                        "pan": s_pan,
+                        "consistencySeed": s_seed,
+                    }
+                )
+                id_hash = hashlib.sha256((s_data_url or s_desc or sname).encode("utf-8")).hexdigest()[:12]
+                speakers_sig_parts.append(f"{sid}:{id_hash}:{s_speed}:{s_cfg}:{s_seed}")
+
+            first_spk_id = manifest_speakers[0]["id"]
+            consistency_seed = spk_runtime[first_spk_id]["consistencySeed"]
+        else:
+            single_timbre: List[float] = []
+            if ref_bytes:
+                try:
+                    _ref_smp, _ref_sr = decode_wav_mono(ref_bytes)
+                    single_timbre = compute_timbre_fingerprint(_ref_smp, _ref_sr)
+                except Exception:
+                    single_timbre = []
+            spk_runtime["__single__"] = {
+                "id": "__single__",
+                "name": None,
+                "refAudioB64": ref_audio_b64,
+                "refExt": ref_ext,
+                "refText": (ref_text or "").strip(),
+                "voiceDescription": voice_desc,
+                "speed": base_speed,
+                "emotion": default_emotion,
+                "cloneStrength": cfg_val,
+                "consistencySeed": consistency_seed,
+                "pan": 0.0,
+                "referenceTimbre": single_timbre,
+            }
+
         soft_max, hard_max = _resolve_chunk_limits()
-        tagged_chunks = split_tagged_script_into_chunks(
-            script_to_speak,
-            max_characters=soft_max,
-            default_emotion=default_emotion,
-            hard_max_characters=hard_max,
-        )
+        if speaker_mode == "multi":
+            tagged_chunks = split_dialogue_script_into_chunks(
+                script_to_speak,
+                speakers=manifest_speakers,
+                max_characters=soft_max,
+                default_emotion=default_emotion,
+                hard_max_characters=hard_max,
+                unlabeled_mode=unlabeled_mode,
+            )
+            # Map any unmapped script speaker back to primary cast speaker safely
+            default_sid = manifest_speakers[0]["id"]
+            default_sname = manifest_speakers[0]["name"]
+            for ch in tagged_chunks:
+                if ch.get("speakerId") not in spk_runtime:
+                    ch["speakerId"] = default_sid
+                    ch["speakerName"] = default_sname
+            for idx_c in range(len(tagged_chunks) - 1):
+                tagged_chunks[idx_c]["isSpeakerSwitchAfter"] = (
+                    tagged_chunks[idx_c].get("speakerId") != tagged_chunks[idx_c + 1].get("speakerId")
+                )
+        else:
+            tagged_chunks = split_tagged_script_into_chunks(
+                script_to_speak,
+                max_characters=soft_max,
+                default_emotion=default_emotion,
+                hard_max_characters=hard_max,
+            )
+
         if not tagged_chunks:
             raise RuntimeError("No speakable text chunks found in script.")
         total_chunks = len(tagged_chunks)
 
-        # Checkpoint directory for instant resume if stopped
+        speakers_sig = "|".join(speakers_sig_parts) if speaker_mode == "multi" else ""
         ckpt_key = _build_checkpoint_key(
-            ref_data_url, voice_desc, tagged_chunks, consistency_seed, style_intensity, steps, denoise, normalize_txt
+            ref_data_url,
+            voice_desc,
+            tagged_chunks,
+            consistency_seed,
+            style_intensity,
+            steps,
+            denoise,
+            normalize_txt,
+            speakers_sig=speakers_sig,
         )
         ckpt_dir = CHECKPOINTS_DIR / ckpt_key
         ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -1091,20 +1345,18 @@ def _run_generation_worker(
         audio_filename = f"{_sanitize_project_segment(base_job.get('title') or 'Untitled', 'Untitled')}.wav"
         saved_chunks: List[Dict[str, Any]] = []
         stitch_inputs: List[Dict[str, Any]] = []
-        neutral_baseline_stats: List[Dict[str, Any]] = []
-        reference_median_f0_hz = 0.0
-        reference_timbre: List[float] = []
-        if ref_bytes:
-            try:
-                _ref_smp, _ref_sr = decode_wav_mono(ref_bytes)
-                reference_timbre = compute_timbre_fingerprint(_ref_smp, _ref_sr)
-            except Exception:
-                reference_timbre = []
+        neutral_baselines_by_spk: Dict[str, List[Dict[str, Any]]] = {}
+        ref_f0_by_spk: Dict[str, float] = {}
 
         manifest: Dict[str, Any] = {
             "jobId": job_id,
             "audioFile": audio_filename,
             "checkpointKey": ckpt_key,
+            "speakerMode": speaker_mode,
+            "speakers": manifest_speakers if speaker_mode == "multi" else None,
+            "unlabeledMode": unlabeled_mode if speaker_mode == "multi" else None,
+            "stereoPan": stereo_pan,
+            "speakerSwitchPauseMs": speaker_switch_pause_ms,
             "consistencySeed": consistency_seed,
             "cloneMode": clone_mode,
             "cloneStrength": cfg_val,
@@ -1140,9 +1392,17 @@ def _run_generation_worker(
             if cancel_evt.is_set():
                 raise InterruptedError("Generation stopped by user.")
 
+            spk_key = str(ch.get("speakerId")) if speaker_mode == "multi" else "__single__"
+            spk_ctx = spk_runtime.get(spk_key) or next(iter(spk_runtime.values()))
+            spk_id_out = spk_ctx["id"] if speaker_mode == "multi" else None
+            spk_name_out = spk_ctx["name"] if speaker_mode == "multi" else None
+            spk_baselines = neutral_baselines_by_spk.setdefault(spk_key, [])
+            spk_ref_timbre = spk_ctx["referenceTimbre"]
+            spk_seed = int(spk_ctx["consistencySeed"])
+
             ckpt_wav_path = ckpt_dir / f"chunk-{idx:04d}.wav"
             take_file = _build_chunk_take_filename(idx, 1)
-            chunk_emotion = normalize_voice_emotion(ch.get("emotion") or default_emotion)
+            chunk_emotion = normalize_voice_emotion(ch.get("emotion") or spk_ctx["emotion"])
             is_expressive = bool(ch.get("hasExplicitEmotion"))
 
             # 1. Resume from checkpoint cache if valid
@@ -1152,14 +1412,16 @@ def _run_generation_worker(
                 cached_stat = ckpt_meta["stats"].get(str(idx))
                 stats = cached_stat if isinstance(cached_stat, dict) else _take_stats(ch["text"], wav_bytes, 0.0)
                 if chunk_emotion not in PACE_EXEMPT_EMOTIONS:
-                    neutral_baseline_stats.append(stats)
+                    spk_baselines.append(stats)
 
-                take_seed = int(stats.get("seed") or consistency_seed)
+                take_seed = int(stats.get("seed") or spk_seed)
                 take_entry = {
                     "id": 1,
                     "file": take_file,
                     "text": ch["text"],
                     "emotion": chunk_emotion,
+                    "speakerId": spk_id_out,
+                    "speakerName": spk_name_out,
                     "seed": take_seed,
                     "seconds": round(float(stats["seconds"]), 3),
                     "charsPerSecond": round(float(stats["charsPerSecond"]), 2),
@@ -1173,6 +1435,9 @@ def _run_generation_worker(
                     "text": ch["text"],
                     "file": take_file,
                     "emotion": chunk_emotion,
+                    "speakerId": spk_id_out,
+                    "speakerName": spk_name_out,
+                    "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
                     "pauseAfterMs": ch.get("pauseAfterMs"),
                     "speed": 1.0,
                     "seed": take_seed,
@@ -1192,6 +1457,10 @@ def _run_generation_worker(
                         "text": ch["text"],
                         "speed": 1.0,
                         "pauseAfterMs": ch.get("pauseAfterMs"),
+                        "speakerId": spk_id_out,
+                        "speakerName": spk_name_out,
+                        "pan": spk_ctx["pan"],
+                        "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
                     }
                 )
                 completed_count = idx + 1
@@ -1210,9 +1479,10 @@ def _run_generation_worker(
                 )
                 continue
 
-            # 2. Synthesize segment with v1.0.2 consistency guard
+            # 2. Synthesize segment with per-speaker consistency guard
+            spk_suffix = f" ({spk_name_out})" if spk_name_out else ""
             emo_suffix = f" [{chunk_emotion}]" if chunk_emotion != "neutral" else ""
-            last_msg = f"Generating segment {idx + 1} of {total_chunks}{emo_suffix}."
+            last_msg = f"Generating segment {idx + 1} of {total_chunks}{spk_suffix}{emo_suffix}."
             _save_job_record(
                 {
                     **base_job,
@@ -1225,27 +1495,27 @@ def _run_generation_worker(
             )
 
             formatted_text, has_native_tag = format_text_with_voxcpm2_vocalizations(ch["text"])
-            # Match v1.0.2: pass speed into control prompt; disable remote normalizer when native vocalization tags exist
-            emotion_ctrl = build_emotion_control_prompt(chunk_emotion, base_speed, style_intensity)
-            control_str = ", ".join(p for p in (voice_desc, emotion_ctrl) if p) if (not ref_audio_b64 and voice_desc) else emotion_ctrl
+            emotion_ctrl = build_emotion_control_prompt(chunk_emotion, spk_ctx["speed"], style_intensity)
+            s_desc = spk_ctx["voiceDescription"]
+            s_ref_b64 = spk_ctx["refAudioB64"]
+            control_str = ", ".join(p for p in (s_desc, emotion_ctrl) if p) if (not s_ref_b64 and s_desc) else emotion_ctrl
             eff_normalize = False if has_native_tag else normalize_txt
 
             def _produce_take(attempt_idx: int) -> Tuple[bytes, Dict[str, Any], int]:
-                nonlocal reference_median_f0_hz
                 if cancel_evt.is_set():
                     raise InterruptedError("Generation stopped by user.")
-                t_seed = _alternate_take_seed(consistency_seed, attempt_idx)
+                t_seed = _alternate_take_seed(spk_seed, attempt_idx)
                 eff_ref_text = (
-                    (ref_text or "").strip()
-                    if (ref_audio_b64 and chunk_emotion == "neutral" and not has_native_tag)
+                    spk_ctx["refText"]
+                    if (s_ref_b64 and chunk_emotion == "neutral" and not has_native_tag)
                     else ""
                 )
-                eff_cfg = _effective_emotion_cfg(cfg_val, chunk_emotion)
+                eff_cfg = _effective_emotion_cfg(spk_ctx["cloneStrength"], chunk_emotion)
                 w_bytes, meta = _invoke_synth(
                     text=formatted_text,
                     control=control_str,
-                    ref_audio_b64=ref_audio_b64,
-                    ref_ext=ref_ext,
+                    ref_audio_b64=s_ref_b64,
+                    ref_ext=spk_ctx["refExt"],
                     ref_text=eff_ref_text,
                     speed=1.0,
                     seed=t_seed,
@@ -1256,46 +1526,47 @@ def _run_generation_worker(
                     cancel_event=cancel_evt,
                 )
                 rf0 = float(meta.get("reference_median_f0_hz") or 0.0)
-                if rf0 > 0 and reference_median_f0_hz <= 0:
-                    reference_median_f0_hz = rf0
+                if rf0 > 0 and ref_f0_by_spk.get(spk_key, 0.0) <= 0:
+                    ref_f0_by_spk[spk_key] = rf0
                 f0 = float(meta.get("median_f0_hz") or meta.get("medianF0Hz") or 0.0)
                 t_stats = _take_stats(ch["text"], w_bytes, f0)
                 return w_bytes, t_stats, t_seed
 
             best_wav, best_stats, best_seed = _produce_take(0)
+            cur_ref_f0 = ref_f0_by_spk.get(spk_key, 0.0)
             best_score = _consistency_score(
-                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
+                best_stats, spk_baselines, is_expressive, cur_ref_f0, emotion=chunk_emotion, reference_timbre=spk_ref_timbre
             )
             max_retries = _outlier_max_retries(
-                best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
+                best_stats, spk_baselines, is_expressive, cur_ref_f0, emotion=chunk_emotion, reference_timbre=spk_ref_timbre
             )
 
             for attempt in range(1, max_retries + 1):
                 if cancel_evt.is_set():
                     raise InterruptedError("Generation stopped by user.")
-                anchor_f0_log = _resolve_anchor_f0(neutral_baseline_stats, reference_median_f0_hz)
+                cur_ref_f0 = ref_f0_by_spk.get(spk_key, 0.0)
+                anchor_f0_log = _resolve_anchor_f0(spk_baselines, cur_ref_f0)
                 print(
-                    f"[delights-local] chunk #{idx + 1} consistency retry {attempt}/{max_retries} "
+                    f"[delights-local] chunk #{idx + 1}{spk_suffix} consistency retry {attempt}/{max_retries} "
                     f"(emo={chunk_emotion} f0={best_stats['medianF0Hz']:.1f}Hz anchor={anchor_f0_log:.1f}Hz "
                     f"cps={best_stats['charsPerSecond']:.2f} rms={best_stats['activeRmsDbfs']:.1f}dB)",
                     flush=True,
                 )
                 cand_wav, cand_stats, cand_seed = _produce_take(attempt)
                 cand_score = _consistency_score(
-                    cand_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
+                    cand_stats, spk_baselines, is_expressive, ref_f0_by_spk.get(spk_key, 0.0), emotion=chunk_emotion, reference_timbre=spk_ref_timbre
                 )
                 if cand_score < best_score:
                     best_wav, best_stats, best_seed = cand_wav, cand_stats, cand_seed
                     best_score = cand_score
                     if not _is_consistency_outlier(
-                        best_stats, neutral_baseline_stats, is_expressive, reference_median_f0_hz, emotion=chunk_emotion, reference_timbre=reference_timbre
+                        best_stats, spk_baselines, is_expressive, ref_f0_by_spk.get(spk_key, 0.0), emotion=chunk_emotion, reference_timbre=spk_ref_timbre
                     ):
                         break
 
             if chunk_emotion not in PACE_EXEMPT_EMOTIONS and not _is_severe_badcase(best_stats):
-                neutral_baseline_stats.append(best_stats)
+                spk_baselines.append(best_stats)
 
-            # Save to both checkpoint cache and project chunk bundle immediately
             _atomic_write_bytes(ckpt_wav_path, best_wav)
             ckpt_meta["stats"][str(idx)] = {**best_stats, "seed": best_seed}
             ckpt_meta["updatedAt"] = _local_iso_string()
@@ -1307,6 +1578,8 @@ def _run_generation_worker(
                 "file": take_file,
                 "text": ch["text"],
                 "emotion": chunk_emotion,
+                "speakerId": spk_id_out,
+                "speakerName": spk_name_out,
                 "seed": best_seed,
                 "seconds": round(float(best_stats["seconds"]), 3),
                 "charsPerSecond": round(float(best_stats["charsPerSecond"]), 2),
@@ -1320,6 +1593,9 @@ def _run_generation_worker(
                 "text": ch["text"],
                 "file": take_file,
                 "emotion": chunk_emotion,
+                "speakerId": spk_id_out,
+                "speakerName": spk_name_out,
+                "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
                 "pauseAfterMs": ch.get("pauseAfterMs"),
                 "speed": 1.0,
                 "seed": best_seed,
@@ -1339,13 +1615,17 @@ def _run_generation_worker(
                     "text": ch["text"],
                     "speed": 1.0,
                     "pauseAfterMs": ch.get("pauseAfterMs"),
+                    "speakerId": spk_id_out,
+                    "speakerName": spk_name_out,
+                    "pan": spk_ctx["pan"],
+                    "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
                 }
             )
             completed_count = idx + 1
             manifest["chunks"] = saved_chunks
             _write_chunk_manifest(job_id, manifest)
 
-            last_msg = f"Generated segment {completed_count} of {total_chunks}."
+            last_msg = f"Generated segment {completed_count} of {total_chunks}{spk_suffix}."
             _save_job_record(
                 {
                     **base_job,
@@ -1372,18 +1652,24 @@ def _run_generation_worker(
             }
         )
 
-        mastered_wav, raw_wav, timings = stitch_and_master_chunks(stitch_inputs, loudness_target=loudness_target)
+        mastered_wav, raw_wav, timings = stitch_and_master_chunks(
+            stitch_inputs,
+            loudness_target=loudness_target,
+            stereo_pan=stereo_pan,
+            speaker_switch_pause_ms=speaker_switch_pause_ms,
+        )
         _atomic_write_bytes(_safe_inside(pdir, audio_filename), mastered_wav)
         _atomic_write_bytes(_studio_dir(pdir) / "raw.wav", raw_wav)
 
         for entry, t in zip(saved_chunks, timings):
             entry["masteredSeconds"] = t["masteredSeconds"]
+            entry["masteredStartMs"] = t.get("masteredStartMs")
+            entry["masteredEndMs"] = t.get("masteredEndMs")
             entry["actualPauseAfterMs"] = t["actualPauseAfterMs"]
 
         manifest["chunks"] = saved_chunks
         _write_chunk_manifest(job_id, manifest)
 
-        # Clean up temporary checkpoint folder after successful completion
         shutil.rmtree(ckpt_dir, ignore_errors=True)
 
         _save_job_record(
@@ -1450,34 +1736,134 @@ def api_generate(payload: GenerateRequestPayload):
             detail="Spoken script (excluding emotion and pause tags) must be at least 10 characters.",
         )
 
+    is_multi = (payload.speakerMode or "single").strip().lower() == "multi"
+    is_burmese = _detect_script_language_code(spoken_script) == "my"
+
     ref_audio_obj = payload.referenceAudio
     ref_text = (payload.referenceText or "").strip()
     quality_report = payload.referenceQualityReport
-
-    if payload.voiceProfileId:
-        prof = get_voice_profile_with_audio(payload.voiceProfileId)
-        if not prof:
-            raise HTTPException(status_code=404, detail="Selected voice profile was not found.")
-        if not ref_audio_obj and prof.get("referenceAudio"):
-            ref_audio_obj = prof["referenceAudio"]
-        if not ref_text and prof.get("referenceText"):
-            ref_text = str(prof["referenceText"]).strip()
-        if not quality_report and prof.get("qualityReport"):
-            quality_report = prof["qualityReport"]
-
     voice_desc = (payload.voiceDescription or "").strip()
-    if not ref_audio_obj and not voice_desc:
-        raise HTTPException(
-            status_code=400,
-            detail="Add a reference clip to clone, or a voice description to design a new voice.",
-        )
 
-    is_burmese = _detect_script_language_code(spoken_script) == "my"
-    if is_burmese and isinstance(quality_report, dict) and quality_report.get("status") == "block":
-        raise HTTPException(
-            status_code=400,
-            detail="Reference audio quality is blocked. Upload a cleaner voice sample.",
-        )
+    resolved_speakers: Optional[List[Dict[str, Any]]] = None
+    job_speakers_summary: Optional[List[Dict[str, Any]]] = None
+
+    if is_multi:
+        raw_speakers = payload.speakers or []
+        if not raw_speakers:
+            raise HTTPException(status_code=400, detail="Add at least one speaker in Multi-Speaker Cast before generating.")
+        resolved_speakers = []
+        job_speakers_summary = []
+        seen_ids = set()
+        for spk_idx, sp in enumerate(raw_speakers):
+            sname = (sp.name or "").strip()
+            if not sname:
+                raise HTTPException(status_code=400, detail=f"Speaker #{spk_idx + 1} must have a name.")
+            sid = (sp.id or "").strip() or f"spk_{spk_idx + 1}"
+            if sid in seen_ids:
+                sid = f"{sid}_{spk_idx + 1}"
+            seen_ids.add(sid)
+
+            s_ref_obj = sp.referenceAudio
+            s_ref_text = (sp.referenceText or "").strip()
+            s_desc = (sp.voiceDescription or "").strip()
+            s_prof_id = (sp.voiceProfileId or "").strip() or None
+            s_quality = None
+
+            if s_prof_id:
+                prof = get_voice_profile_with_audio(s_prof_id)
+                if not prof:
+                    raise HTTPException(status_code=404, detail=f"Voice profile for speaker '{sname}' was not found.")
+                if not s_ref_obj and prof.get("referenceAudio"):
+                    s_ref_obj = prof["referenceAudio"]
+                if not s_ref_text and prof.get("referenceText"):
+                    s_ref_text = str(prof["referenceText"]).strip()
+                if prof.get("qualityReport"):
+                    s_quality = prof["qualityReport"]
+
+            if not s_ref_obj and not s_desc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Speaker '{sname}' needs a Voice Profile, reference audio clip, or Voice Design description.",
+                )
+            if is_burmese and isinstance(s_quality, dict) and s_quality.get("status") == "block":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Reference audio quality for speaker '{sname}' is blocked. Choose a cleaner sample.",
+                )
+
+            s_data_url = None
+            s_b64 = None
+            s_mime = None
+            s_fname = None
+            s_bytes = None
+            if isinstance(s_ref_obj, dict) and s_ref_obj.get("dataUrl"):
+                s_data_url = str(s_ref_obj["dataUrl"])
+                s_mime, s_b64, s_bytes = _decode_data_url_b64(s_data_url)
+                s_fname = str(s_ref_obj.get("filename") or "reference.wav")
+
+            s_speed = clamp_chunk_speed(sp.speed if sp.speed is not None else payload.speed)
+            s_emo = normalize_voice_emotion(sp.emotion or payload.emotion)
+            s_cfg = max(1.0, min(3.0, float(sp.cloneStrength if sp.cloneStrength is not None else (payload.cloneStrength or 2.0))))
+            s_pan = max(-0.5, min(0.5, float(sp.pan or 0.0)))
+            s_vmode = "design" if (sp.voiceMode == "design" and not s_b64) else "clone"
+
+            resolved_speakers.append(
+                {
+                    "id": sid,
+                    "name": sname,
+                    "color": sp.color,
+                    "voiceMode": s_vmode,
+                    "voiceProfileId": s_prof_id,
+                    "voiceDescription": s_desc,
+                    "referenceText": s_ref_text,
+                    "refDataUrl": s_data_url,
+                    "refAudioB64": s_b64,
+                    "refMime": s_mime,
+                    "refFilename": s_fname,
+                    "refBytes": s_bytes,
+                    "speed": s_speed,
+                    "emotion": s_emo,
+                    "cloneStrength": s_cfg,
+                    "pan": s_pan,
+                }
+            )
+            job_speakers_summary.append(
+                {
+                    "id": sid,
+                    "name": sname,
+                    "color": sp.color,
+                    "voiceMode": s_vmode,
+                    "voiceProfileId": s_prof_id,
+                    "voiceDescription": s_desc or None,
+                    "speed": s_speed,
+                    "emotion": s_emo,
+                    "cloneStrength": s_cfg,
+                    "pan": s_pan,
+                }
+            )
+    else:
+        if payload.voiceProfileId:
+            prof = get_voice_profile_with_audio(payload.voiceProfileId)
+            if not prof:
+                raise HTTPException(status_code=404, detail="Selected voice profile was not found.")
+            if not ref_audio_obj and prof.get("referenceAudio"):
+                ref_audio_obj = prof["referenceAudio"]
+            if not ref_text and prof.get("referenceText"):
+                ref_text = str(prof["referenceText"]).strip()
+            if not quality_report and prof.get("qualityReport"):
+                quality_report = prof["qualityReport"]
+
+        if not ref_audio_obj and not voice_desc:
+            raise HTTPException(
+                status_code=400,
+                detail="Add a reference clip to clone, or a voice description to design a new voice.",
+            )
+
+        if is_burmese and isinstance(quality_report, dict) and quality_report.get("status") == "block":
+            raise HTTPException(
+                status_code=400,
+                detail="Reference audio quality is blocked. Upload a cleaner voice sample.",
+            )
 
     script_to_speak = raw_script
     normalized_script_for_project: Optional[str] = None
@@ -1506,14 +1892,13 @@ def api_generate(payload: GenerateRequestPayload):
     ref_mime: Optional[str] = None
     ref_filename: Optional[str] = None
     ref_bytes: Optional[bytes] = None
-    if isinstance(ref_audio_obj, dict) and ref_audio_obj.get("dataUrl"):
+    if not is_multi and isinstance(ref_audio_obj, dict) and ref_audio_obj.get("dataUrl"):
         ref_data_url = str(ref_audio_obj["dataUrl"])
         ref_mime, ref_audio_b64, ref_bytes = _decode_data_url_b64(ref_data_url)
         ref_filename = str(ref_audio_obj.get("filename") or "reference.wav")
 
     title = (payload.title or "").strip()[:100] or "Untitled"
 
-    # Match v1.0.2: reuse recent failed job with same title to resume inside the same project folder
     recent_jobs = _list_jobs(10)
     resumable = next(
         (
@@ -1546,6 +1931,11 @@ def api_generate(payload: GenerateRequestPayload):
         "projectFolder": folder_name,
         "provider": "voxcpm2",
         "format": "wav",
+        "speakerMode": "multi" if is_multi else "single",
+        "speakers": job_speakers_summary,
+        "unlabeledMode": ("main" if payload.unlabeledMode == "main" else "continue") if is_multi else None,
+        "stereoPan": bool(payload.stereoPan) if is_multi else False,
+        "speakerSwitchPauseMs": max(80, min(2000, int(payload.speakerSwitchPauseMs or 260))) if is_multi else None,
         "speed": clamp_chunk_speed(payload.speed),
         "emotion": normalize_voice_emotion(payload.emotion),
         "styleIntensity": normalize_style_intensity(payload.styleIntensity),
@@ -1556,7 +1946,7 @@ def api_generate(payload: GenerateRequestPayload):
         "normalizeText": True if payload.normalizeText is None else bool(payload.normalizeText),
         "voiceDescription": voice_desc or None,
         "loudnessTarget": payload.loudnessTarget if payload.loudnessTarget in ("raw", "youtube", "podcast") else "youtube",
-        "voiceProfileId": payload.voiceProfileId or None,
+        "voiceProfileId": (None if is_multi else (payload.voiceProfileId or None)),
         "lexiconRevision": lexicon_rev,
         "normalizationChanges": normalization_changes,
         "referenceQualityScore": (quality_report or {}).get("score") if isinstance(quality_report, dict) else None,
@@ -1587,7 +1977,18 @@ def api_generate(payload: GenerateRequestPayload):
 
     threading.Thread(
         target=_run_generation_worker,
-        args=(base_job, script_to_speak, ref_data_url, ref_audio_b64, ref_mime, ref_filename, ref_bytes, ref_text, cancel_evt),
+        args=(
+            base_job,
+            script_to_speak,
+            ref_data_url,
+            ref_audio_b64,
+            ref_mime,
+            ref_filename,
+            ref_bytes,
+            ref_text,
+            cancel_evt,
+            resolved_speakers,
+        ),
         name=f"gen-{job_id}",
         daemon=True,
     ).start()
@@ -1668,6 +2069,11 @@ def api_history_detail(job_id: str):
         "voiceDescription": job.get("voiceDescription") or (manifest or {}).get("voiceDescription") or "",
         "referenceAudio": reference_audio,
         "loudnessTarget": job.get("loudnessTarget") or (manifest or {}).get("loudnessTarget") or "youtube",
+        "speakerMode": job.get("speakerMode") or (manifest or {}).get("speakerMode") or "single",
+        "speakers": job.get("speakers") or (manifest or {}).get("speakers") or [],
+        "unlabeledMode": job.get("unlabeledMode") or (manifest or {}).get("unlabeledMode") or "continue",
+        "stereoPan": bool(job.get("stereoPan") if job.get("stereoPan") is not None else (manifest or {}).get("stereoPan", False)),
+        "speakerSwitchPauseMs": job.get("speakerSwitchPauseMs") or (manifest or {}).get("speakerSwitchPauseMs") or 260,
         "error": job.get("error"),
         "provider": job.get("provider", "voxcpm2"),
         "createdAt": job.get("createdAt", ""),
@@ -1795,6 +2201,10 @@ def api_history_chunks(job_id: str):
         "jobId": manifest.get("jobId", job_id),
         "audioFile": manifest.get("audioFile"),
         "updatedAt": manifest.get("updatedAt"),
+        "speakerMode": manifest.get("speakerMode") or "single",
+        "speakers": manifest.get("speakers") or [],
+        "stereoPan": bool(manifest.get("stereoPan", False)),
+        "speakerSwitchPauseMs": manifest.get("speakerSwitchPauseMs") or 260,
         "chunks": manifest.get("chunks", []),
     }
 
@@ -1869,10 +2279,10 @@ def api_patch_chunk(job_id: str, chunk_index: int, payload: PatchChunkPayload):
         if raw_p is None or raw_p == "":
             entry["pauseAfterMs"] = None
         else:
-            val = _to_float(raw_p, -1.0)
-            if val < 0 or val > 5000:
-                raise HTTPException(status_code=400, detail="Pause must be between 0.1s and 5.0s (or Auto).")
-            entry["pauseAfterMs"] = round(val) if val > 0 else None
+            val = _to_float(raw_p, -9999.0)
+            if val < -400 or val > 5000:
+                raise HTTPException(status_code=400, detail="Pause must be between -400ms (overlap) and 5000ms (or Auto).")
+            entry["pauseAfterMs"] = round(val) if round(val) != 0 else None
     elif payload.speed is not None:
         if payload.speed < MIN_CHUNK_SPEED or payload.speed > MAX_CHUNK_SPEED:
             raise HTTPException(
@@ -1896,6 +2306,10 @@ def api_patch_chunk(job_id: str, chunk_index: int, payload: PatchChunkPayload):
         entry["file"] = selected["file"]
         entry["text"] = selected["text"]
         entry["emotion"] = selected["emotion"]
+        if selected.get("speakerId"):
+            entry["speakerId"] = selected["speakerId"]
+        if selected.get("speakerName"):
+            entry["speakerName"] = selected["speakerName"]
         entry["vocalizations"] = selected.get("vocalizations")
         entry["trailingVocalizations"] = selected.get("trailingVocalizations")
         entry["speed"] = 1.0
@@ -1950,6 +2364,7 @@ class RegenerateChunkPayload(BaseModel):
     text: Optional[str] = None
     emotion: Optional[str] = None
     vocalizations: Optional[List[str]] = None
+    speakerId: Optional[str] = None
     seedOffset: Optional[int] = 1
     skipRestitch: Optional[bool] = False
 
@@ -1973,13 +2388,15 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
     valid_vocs = [v for item in (body.vocalizations or []) if (v := parse_voice_vocalization(item))][:3]
     seed_offset = max(1, min(100, int(body.seedOffset or 1)))
     next_take_id = max([int(entry.get("takes", 1))] + [int(t.get("id", 1)) for t in entry.get("takeHistory", [])]) + 1
-    next_seed = _alternate_take_seed(int(manifest.get("consistencySeed") or 42), next_take_id + seed_offset - 1)
+    target_speaker_id = (body.speakerId or entry.get("speakerId") or None)
+    spk_voice = _resolve_speaker_voice_for_manifest(job_id, manifest, target_speaker_id)
+    next_seed = _alternate_take_seed(int(spk_voice["consistencySeed"]), next_take_id + seed_offset - 1)
 
-    ref_audio_b64, _, ref_fname = _read_manifest_reference_b64(job_id, manifest)
-    ref_ext = Path(ref_fname or "reference.wav").suffix.lower() or ".wav"
-    base_speed = clamp_chunk_speed(manifest.get("speed"))
+    ref_audio_b64 = spk_voice["refAudioB64"]
+    ref_ext = spk_voice["refExt"]
+    base_speed = spk_voice["speed"]
     emotion_ctrl = build_emotion_control_prompt(next_emotion, base_speed, manifest.get("styleIntensity") or "subtle")
-    voice_desc = (manifest.get("voiceDescription") or "").strip()
+    voice_desc = spk_voice["voiceDescription"]
     control_str = ", ".join(p for p in (voice_desc, emotion_ctrl) if p) if (not ref_audio_b64 and voice_desc) else emotion_ctrl
 
     has_inline_pause, leading_ms, sub_segments, spoken_only_text = _parse_inline_pause_segments(next_text)
@@ -1998,11 +2415,11 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
         eff_norm = False if has_native_tag else bool(manifest.get("normalizeText", True))
         sub_seed = next_seed + sub_idx if next_seed > 0 else 0
         eff_ref_text = (
-            str(manifest.get("referenceText") or "").strip()
+            spk_voice["refText"]
             if (ref_audio_b64 and next_emotion == "neutral" and not has_native_tag)
             else ""
         )
-        eff_cfg = _effective_emotion_cfg(float(manifest.get("cloneStrength") or 2.0), next_emotion)
+        eff_cfg = _effective_emotion_cfg(float(spk_voice["cloneStrength"]), next_emotion)
         w_bytes, meta = _invoke_synth(
             text=formatted_text,
             control=control_str,
@@ -2047,6 +2464,8 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
         "file": take_file,
         "text": next_text,
         "emotion": next_emotion,
+        "speakerId": spk_voice.get("speakerId"),
+        "speakerName": spk_voice.get("speakerName"),
         "vocalizations": valid_vocs or None,
         "seed": next_seed,
         "seconds": round(float(stats["seconds"]), 3),
@@ -2063,6 +2482,10 @@ def api_regenerate_chunk(job_id: str, chunk_index: int, payload: Optional[Regene
     entry["file"] = take_file
     entry["text"] = next_text
     entry["emotion"] = next_emotion
+    if spk_voice.get("speakerId"):
+        entry["speakerId"] = spk_voice["speakerId"]
+    if spk_voice.get("speakerName"):
+        entry["speakerName"] = spk_voice["speakerName"]
     entry["vocalizations"] = valid_vocs or None
     entry["speed"] = 1.0
     entry["seed"] = next_seed
@@ -2097,13 +2520,15 @@ def _synthesize_manifest_segment(
     vocalizations: List[str],
     seed: int,
     pause_after_ms: Optional[int] = None,
+    speaker_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    ref_audio_b64, _, ref_fname = _read_manifest_reference_b64(job_id, manifest)
-    ref_ext = Path(ref_fname or "reference.wav").suffix.lower() or ".wav"
-    base_speed = clamp_chunk_speed(manifest.get("speed"))
+    spk_voice = _resolve_speaker_voice_for_manifest(job_id, manifest, speaker_id)
+    ref_audio_b64 = spk_voice["refAudioB64"]
+    ref_ext = spk_voice["refExt"]
+    base_speed = spk_voice["speed"]
     norm_emotion = normalize_voice_emotion(emotion)
     emotion_ctrl = build_emotion_control_prompt(norm_emotion, base_speed, manifest.get("styleIntensity") or "subtle")
-    voice_desc = (manifest.get("voiceDescription") or "").strip()
+    voice_desc = spk_voice["voiceDescription"]
     control_str = ", ".join(p for p in (voice_desc, emotion_ctrl) if p) if (not ref_audio_b64 and voice_desc) else emotion_ctrl
 
     has_inline_pause, leading_ms, sub_segments, spoken_only_text = _parse_inline_pause_segments(text)
@@ -2121,11 +2546,11 @@ def _synthesize_manifest_segment(
         formatted_text, has_native_tag = format_text_with_voxcpm2_vocalizations(seg["text"], leading_vocalizations=lead_v)
         eff_norm = False if has_native_tag else bool(manifest.get("normalizeText", True))
         eff_ref_text = (
-            str(manifest.get("referenceText") or "").strip()
+            spk_voice["refText"]
             if (ref_audio_b64 and norm_emotion == "neutral" and not has_native_tag)
             else ""
         )
-        eff_cfg = _effective_emotion_cfg(float(manifest.get("cloneStrength") or 2.0), norm_emotion)
+        eff_cfg = _effective_emotion_cfg(float(spk_voice["cloneStrength"]), norm_emotion)
         sub_seed = seed + sub_idx if seed > 0 else 0
         w_bytes, meta = _invoke_synth(
             text=formatted_text,
@@ -2171,6 +2596,8 @@ def _synthesize_manifest_segment(
         "file": take_file,
         "text": text,
         "emotion": norm_emotion,
+        "speakerId": spk_voice.get("speakerId"),
+        "speakerName": spk_voice.get("speakerName"),
         "vocalizations": vocalizations or None,
         "seed": seed,
         "seconds": round(float(stats["seconds"]), 3),
@@ -2185,6 +2612,8 @@ def _synthesize_manifest_segment(
         "text": text,
         "file": take_file,
         "emotion": norm_emotion,
+        "speakerId": spk_voice.get("speakerId"),
+        "speakerName": spk_voice.get("speakerName"),
         "vocalizations": vocalizations or None,
         "pauseAfterMs": pause_after_ms,
         "speed": 1.0,
@@ -2234,13 +2663,13 @@ def api_split_chunk(job_id: str, chunk_index: int, payload: SplitChunkPayload):
     valid_vocs = [v for item in (payload.vocalizations or entry.get("vocalizations") or []) if (v := parse_voice_vocalization(item))][:3]
     base_seed = int(manifest.get("consistencySeed") or 42)
 
+    entry_spk = entry.get("speakerId")
     left_entry = _synthesize_manifest_segment(
-        job_id, manifest, chunk_index, left_text, emo, valid_vocs, _alternate_take_seed(base_seed, chunk_index + 3), pause_after_ms=None
+        job_id, manifest, chunk_index, left_text, emo, valid_vocs, _alternate_take_seed(base_seed, chunk_index + 3), pause_after_ms=None, speaker_id=entry_spk
     )
-    # Register left_entry temporarily so right_entry allocator never reuses its filename
     chunks[chunk_index] = left_entry
     right_entry = _synthesize_manifest_segment(
-        job_id, manifest, chunk_index + 1, right_text, emo, [], _alternate_take_seed(base_seed, chunk_index + 7), pause_after_ms=entry.get("pauseAfterMs")
+        job_id, manifest, chunk_index + 1, right_text, emo, [], _alternate_take_seed(base_seed, chunk_index + 7), pause_after_ms=entry.get("pauseAfterMs"), speaker_id=entry_spk
     )
     chunks.insert(chunk_index + 1, right_entry)
 
@@ -2300,6 +2729,7 @@ def api_merge_chunk_next(job_id: str, chunk_index: int, payload: Optional[MergeC
         valid_vocs,
         _alternate_take_seed(base_seed, chunk_index + 11),
         pause_after_ms=right_entry.get("pauseAfterMs"),
+        speaker_id=left_entry.get("speakerId"),
     )
 
     chunks[chunk_index : chunk_index + 2] = [merged_entry]
@@ -2377,16 +2807,104 @@ def _fmt_srt_time(sec: float) -> str:
 
 
 @router.get("/api/history/{job_id}/srt")
-def api_export_srt(job_id: str, preset: str = "youtube"):
+def api_export_srt(
+    job_id: str,
+    preset: str = "youtube",
+    includeSpeaker: bool = Query(default=False),
+    speaker: Optional[str] = Query(default=None),
+):
     manifest = _read_chunk_manifest(job_id)
     if not manifest or not manifest.get("chunks"):
         raise HTTPException(status_code=404, detail="Chunk timings not available for SRT export.")
     chosen_preset = "tiktok" if (preset or "").strip().lower() == "tiktok" else "youtube"
-    srt_text = build_srt_from_manifest(manifest, preset=chosen_preset)
+    srt_text = build_srt_from_manifest(
+        manifest,
+        preset=chosen_preset,
+        include_speaker=bool(includeSpeaker),
+        speaker_filter=speaker,
+    )
     job = _get_job(job_id)
     base_name = _sanitize_project_segment((job or {}).get("title") or job_id)
-    headers = {"Content-Disposition": f'attachment; filename="{base_name}_{chosen_preset}.srt"'}
+    spk_suffix = f"_{_sanitize_project_segment(speaker)}" if speaker else ("_speakers" if includeSpeaker else "")
+    headers = {"Content-Disposition": f'attachment; filename="{base_name}_{chosen_preset}{spk_suffix}.srt"'}
     return Response(content=srt_text.encode("utf-8"), media_type="application/x-subrip; charset=utf-8", headers=headers)
+
+
+@router.post("/api/history/{job_id}/stems")
+def api_export_speaker_stems(job_id: str):
+    manifest = _read_chunk_manifest(job_id)
+    chunks = (manifest or {}).get("chunks") or []
+    if not manifest or not chunks:
+        raise HTTPException(status_code=404, detail="Chunk manifest not available for stem export.")
+    pdir = _find_project_dir(job_id)
+    if not pdir:
+        raise HTTPException(status_code=404, detail="Project folder not found.")
+
+    items: List[Dict[str, Any]] = []
+    for ch in chunks:
+        wav_path = _resolve_chunk_wav_path(job_id, ch["file"])
+        if not wav_path.exists():
+            raise HTTPException(status_code=404, detail=f"Missing chunk audio: {ch['file']}")
+        items.append(
+            {
+                "wav_bytes": wav_path.read_bytes(),
+                "text": ch.get("text", ""),
+                "speed": ch.get("speed", 1.0),
+                "pauseAfterMs": ch.get("pauseAfterMs"),
+                "speakerId": ch.get("speakerId"),
+                "speakerName": ch.get("speakerName"),
+                "isSpeakerSwitchAfter": bool(ch.get("isSpeakerSwitchAfter")),
+            }
+        )
+
+    stems = build_speaker_stems(
+        items,
+        loudness_target=manifest.get("loudnessTarget") or "youtube",
+        speaker_switch_pause_ms=manifest.get("speakerSwitchPauseMs"),
+    )
+    stems_dir = pdir / "stems"
+    stems_dir.mkdir(parents=True, exist_ok=True)
+    exported: List[Dict[str, Any]] = []
+    used_names = set()
+    for sid, meta in stems.items():
+        base_label = _sanitize_project_segment(meta["speakerName"] or sid, sid)
+        fname = f"{base_label}.wav"
+        suffix = 2
+        while fname.lower() in used_names:
+            fname = f"{base_label}_{suffix}.wav"
+            suffix += 1
+        used_names.add(fname.lower())
+        target = _safe_inside(stems_dir, fname)
+        _atomic_write_bytes(target, meta["wav_bytes"])
+        exported.append(
+            {
+                "speakerId": sid,
+                "speakerName": meta["speakerName"],
+                "chunkCount": meta["chunkCount"],
+                "filename": fname,
+                "sizeBytes": len(meta["wav_bytes"]),
+                "url": f"/api/history/{urllib.parse.quote(job_id, safe='')}/stems/{urllib.parse.quote(fname, safe='')}",
+            }
+        )
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "stemsFolder": str(stems_dir),
+        "stems": exported,
+    }
+
+
+@router.get("/api/history/{job_id}/stems/{filename}")
+def api_download_speaker_stem(job_id: str, filename: str):
+    pdir = _find_project_dir(job_id)
+    if not pdir:
+        raise HTTPException(status_code=404, detail="Project folder not found.")
+    stems_dir = pdir / "stems"
+    target = _safe_inside(stems_dir, Path(filename).name)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Stem audio file not found.")
+    headers = {"Content-Disposition": f'attachment; filename="{target.name}"'}
+    return Response(content=target.read_bytes(), media_type="audio/wav", headers=headers)
 
 def _parse_range_header(range_header: Optional[str], file_size: int) -> Optional[Tuple[int, int]]:
     if not range_header or file_size <= 0:

@@ -14,6 +14,7 @@ import { useEngineStatus } from "@/contexts/EngineStatusProvider";
 import type { StudioStatus } from "@/components/voiceover/StatusPanel";
 import { analyzeReferenceAudio } from "@/lib/audio/browser-reference-audio";
 import { stripInlineEmotionTags } from "@/lib/script/emotion-tags";
+import { createSpeakerConfig, detectSpeakersInScript, normalizeSpeakerKey } from "@/lib/script/dialogue-utils";
 import { detectScriptLanguage } from "@/lib/script/language-utils";
 import { preflightProvider } from "@/lib/providers/provider-capabilities";
 import { MAX_SCRIPT_CHARACTERS } from "@/lib/script/script-limits";
@@ -24,7 +25,10 @@ import type {
   ProviderPreflightResult,
   ReferenceAudioPayload,
   ReferenceQualityReport,
+  SpeakerConfig,
+  SpeakerMode,
   StyleIntensity,
+  UnlabeledSpeakerMode,
   VoiceEmotion,
   VoiceProfileSummary,
   VoiceProvider
@@ -37,6 +41,7 @@ export interface WorkspaceAudioResult {
   provider: string;
   createdAt: string;
   loudnessTarget?: LoudnessTarget;
+  speakerMode?: SpeakerMode;
 }
 
 interface VoiceOverDraft {
@@ -67,6 +72,11 @@ interface PolledJob {
   voiceDescription?: string;
   referenceAudio?: ReferenceAudioPayload;
   loudnessTarget?: LoudnessTarget;
+  speakerMode?: SpeakerMode;
+  speakers?: SpeakerConfig[];
+  unlabeledMode?: UnlabeledSpeakerMode;
+  stereoPan?: boolean;
+  speakerSwitchPauseMs?: number;
   provider?: string;
   createdAt?: string;
   error?: string;
@@ -133,6 +143,20 @@ interface VoiceWorkspaceContextValue {
   setNormalizeText: (value: boolean) => void;
   loudnessTarget: LoudnessTarget;
   setLoudnessTarget: (value: LoudnessTarget) => void;
+  speakerMode: SpeakerMode;
+  setSpeakerMode: (value: SpeakerMode) => void;
+  speakers: SpeakerConfig[];
+  unlabeledMode: UnlabeledSpeakerMode;
+  setUnlabeledMode: (value: UnlabeledSpeakerMode) => void;
+  stereoPan: boolean;
+  setStereoPan: (value: boolean) => void;
+  speakerSwitchPauseMs: number;
+  setSpeakerSwitchPauseMs: (value: number) => void;
+  addSpeaker: (name?: string) => void;
+  updateSpeaker: (id: string, patch: Partial<SpeakerConfig>) => void;
+  removeSpeaker: (id: string) => void;
+  uploadSpeakerAudio: (id: string, file: File | null) => Promise<void>;
+  switchToMultiSpeakerWithDetected: () => void;
   status: StudioStatus;
   cancelling: boolean;
   error: string;
@@ -194,6 +218,14 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
   const [denoiseReference, setDenoiseReference] = useState(false);
   const [normalizeText, setNormalizeText] = useState(true);
   const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTarget>("youtube");
+  const [speakerMode, setSpeakerMode] = useState<SpeakerMode>("single");
+  const [speakers, setSpeakers] = useState<SpeakerConfig[]>(() => [
+    createSpeakerConfig(0, "Host"),
+    createSpeakerConfig(1, "Guest")
+  ]);
+  const [unlabeledMode, setUnlabeledMode] = useState<UnlabeledSpeakerMode>("continue");
+  const [stereoPan, setStereoPan] = useState(false);
+  const [speakerSwitchPauseMs, setSpeakerSwitchPauseMs] = useState(260);
   const [status, setStatus] = useState<StudioStatus>("idle");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [lastJobId, setLastJobId] = useState<string | null>(null);
@@ -289,7 +321,8 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
             filename,
             provider: job.provider || provider,
             createdAt: job.createdAt || "",
-            loudnessTarget: job.loudnessTarget || loudnessTarget
+            loudnessTarget: job.loudnessTarget || loudnessTarget,
+            speakerMode: job.speakerMode ?? speakerMode
           });
           setStatus("completed");
           setProgress(undefined);
@@ -307,7 +340,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [loudnessTarget, provider, showToast]
+    [loudnessTarget, provider, showToast, speakerMode]
   );
 
   // Reattach only if an active generation job is still running on the server
@@ -524,6 +557,76 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     await loadProfiles();
   }, [selectedProfileId, loadProfiles]);
 
+
+  const addSpeaker = useCallback((name?: string) => {
+    setSpeakers((prev) => [...prev, createSpeakerConfig(prev.length, name)]);
+  }, []);
+
+  const updateSpeaker = useCallback((id: string, patch: Partial<SpeakerConfig>) => {
+    setSpeakers((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
+
+  const removeSpeaker = useCallback((id: string) => {
+    setSpeakers((prev) => (prev.length <= 1 ? prev : prev.filter((item) => item.id !== id)));
+  }, []);
+
+  const uploadSpeakerAudio = useCallback(async (id: string, file: File | null) => {
+    if (!file) {
+      setSpeakers((prev) => prev.map((s) => (s.id === id ? { ...s, referenceAudio: undefined } : s)));
+      return;
+    }
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Could not read audio file."));
+        reader.readAsDataURL(file);
+      });
+      const report = await analyzeReferenceAudio(file).catch(() => undefined);
+      setSpeakers((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                voiceMode: "clone",
+                voiceProfileId: "",
+                referenceAudio: {
+                  dataUrl,
+                  filename: file.name,
+                  mimeType: file.type || "audio/wav",
+                  size: file.size,
+                  durationSeconds: report?.durationSeconds
+                }
+              }
+            : s
+        )
+      );
+    } catch {
+      // Ignore failed local read
+    }
+  }, []);
+
+  const switchToMultiSpeakerWithDetected = useCallback(() => {
+    const detected = detectSpeakersInScript(script);
+    if (detected.length > 0) {
+      setSpeakers((prev) => {
+        const existingByKey = new Map(prev.map((s) => [normalizeSpeakerKey(s.name), s]));
+        const nextList: SpeakerConfig[] = [];
+        detected.forEach((d, idx) => {
+          const found = existingByKey.get(d.key);
+          if (found) {
+            nextList.push(found);
+          } else {
+            const profId = idx === 0 && selectedProfileId ? selectedProfileId : "";
+            nextList.push(createSpeakerConfig(idx, d.name, profId));
+          }
+        });
+        return nextList;
+      });
+    }
+    setSpeakerMode("multi");
+  }, [script, selectedProfileId]);
+
   const loadProjectFromHistory = useCallback(
     async (jobId: string): Promise<boolean> => {
       try {
@@ -549,6 +652,29 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
         if (typeof job.denoiseReference === "boolean") setDenoiseReference(job.denoiseReference);
         if (typeof job.normalizeText === "boolean") setNormalizeText(job.normalizeText);
         if (job.loudnessTarget) setLoudnessTarget(job.loudnessTarget);
+        if (job.speakerMode === "multi" && Array.isArray(job.speakers) && job.speakers.length > 0) {
+          setSpeakerMode("multi");
+          setSpeakers(
+            job.speakers.map((s, idx) => ({
+              ...createSpeakerConfig(idx, s.name, s.voiceProfileId || ""),
+              ...s,
+              voiceMode: s.voiceMode === "design" ? "design" : "clone",
+              speed: typeof s.speed === "number" ? s.speed : 1,
+              emotion: s.emotion || "neutral",
+              cloneStrength: typeof s.cloneStrength === "number" ? s.cloneStrength : 2.0,
+              pan: typeof s.pan === "number" ? s.pan : 0
+            }))
+          );
+          if (job.unlabeledMode === "main" || job.unlabeledMode === "continue") {
+            setUnlabeledMode(job.unlabeledMode);
+          }
+          setStereoPan(Boolean(job.stereoPan));
+          if (typeof job.speakerSwitchPauseMs === "number") {
+            setSpeakerSwitchPauseMs(job.speakerSwitchPauseMs);
+          }
+        } else {
+          setSpeakerMode("single");
+        }
 
         const matchedProfile = job.voiceProfileId
           ? latestProfiles.find((item) => item.id === job.voiceProfileId)
@@ -606,7 +732,8 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
             filename: job.audioFile,
             provider: job.provider || provider,
             createdAt: job.createdAt || "",
-            loudnessTarget: job.loudnessTarget
+            loudnessTarget: job.loudnessTarget,
+            speakerMode: job.speakerMode || "single"
           });
           setStatus("completed");
         } else {
@@ -684,21 +811,49 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     return "";
   }, [script, spokenScript]);
 
+  const multiSpeakerValidationError = useMemo(() => {
+    if (speakerMode !== "multi") return "";
+    if (!speakers.length) return "Add at least one speaker in Multi-Speaker Cast.";
+    for (let i = 0; i < speakers.length; i += 1) {
+      const sp = speakers[i];
+      if (!sp.name.trim()) return `Speaker #${i + 1} needs a name.`;
+      if (sp.voiceMode === "design") {
+        if (!sp.voiceDescription?.trim()) return `Speaker "${sp.name}" needs a Voice Design description.`;
+      } else if (!sp.voiceProfileId && !sp.referenceAudio) {
+        return `Speaker "${sp.name}" needs a Voice Profile or reference audio clip.`;
+      }
+    }
+    return "";
+  }, [speakerMode, speakers]);
+
   const generateAudio = useCallback(async () => {
-    const preflight = preflightProvider({
-      provider,
-      script: spokenScript,
-      referenceAudio: voiceMode === "design" ? undefined : referenceAudio,
-      voiceProfileId: voiceMode === "design" ? undefined : selectedProfileId || undefined,
-      referenceText,
-      normalizationApproved,
-      cloneMode,
-      voiceDescription: voiceMode === "design" ? voiceDescription : undefined
-    });
-    if (scriptError || !preflight.ok) {
-      setError(scriptError || preflight.message);
-      setStatus("failed");
-      return;
+    if (speakerMode === "multi") {
+      if (scriptError || multiSpeakerValidationError) {
+        setError(scriptError || multiSpeakerValidationError);
+        setStatus("failed");
+        return;
+      }
+      if (isBurmeseScript && !normalizationApproved) {
+        setError("Approve Burmese pronunciation preview before generating.");
+        setStatus("failed");
+        return;
+      }
+    } else {
+      const preflight = preflightProvider({
+        provider,
+        script: spokenScript,
+        referenceAudio: voiceMode === "design" ? undefined : referenceAudio,
+        voiceProfileId: voiceMode === "design" ? undefined : selectedProfileId || undefined,
+        referenceText,
+        normalizationApproved,
+        cloneMode,
+        voiceDescription: voiceMode === "design" ? voiceDescription : undefined
+      });
+      if (scriptError || !preflight.ok) {
+        setError(scriptError || preflight.message);
+        setStatus("failed");
+        return;
+      }
     }
     setStatus("saving");
     setError("");
@@ -731,7 +886,12 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
           referenceQualityReport,
           approvedNormalizedScript: normalization?.normalizedScript,
           lexiconRevision: normalization?.lexiconRevision,
-          normalizationApproved
+          normalizationApproved,
+          speakerMode,
+          speakers: speakerMode === "multi" ? speakers : undefined,
+          unlabeledMode: speakerMode === "multi" ? unlabeledMode : undefined,
+          stereoPan: speakerMode === "multi" ? stereoPan : false,
+          speakerSwitchPauseMs: speakerMode === "multi" ? speakerSwitchPauseMs : undefined
         })
       });
       const data = await response.json();
@@ -779,7 +939,14 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     referenceQualityReport,
     normalization?.normalizedScript,
     normalization?.lexiconRevision,
-    pollJobUntilDone
+    pollJobUntilDone,
+    speakerMode,
+    speakers,
+    unlabeledMode,
+    stereoPan,
+    speakerSwitchPauseMs,
+    multiSpeakerValidationError,
+    isBurmeseScript
   ]);
 
   const handleCancelGeneration = useCallback(async () => {
@@ -808,23 +975,46 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
             ? "Reference audio is too long. Trim it to 6-30 seconds of clean speech."
             : "");
 
+  const effectiveVoiceError = speakerMode === "multi" ? multiSpeakerValidationError : referenceRequirementError;
+
   const generateDisabled =
     Boolean(scriptError) ||
     isGenerating ||
     !engineReady ||
-    Boolean(referenceRequirementError) ||
-    (isBurmeseScript && (referenceQualityReport?.status === "block" || !normalizationApproved));
+    Boolean(effectiveVoiceError) ||
+    (isBurmeseScript &&
+      ((speakerMode === "single" && referenceQualityReport?.status === "block") || !normalizationApproved));
 
-  const activePreflight: ProviderPreflightResult = preflightProvider({
-    provider,
-    script: spokenScript,
-    referenceAudio: isDesign ? undefined : referenceAudio,
-    voiceProfileId: isDesign ? undefined : selectedProfileId || undefined,
-    referenceText,
-    normalizationApproved,
-    cloneMode,
-    voiceDescription: isDesign ? voiceDescription : undefined
-  });
+  const activePreflight: ProviderPreflightResult =
+    speakerMode === "multi"
+      ? {
+          ...preflightProvider({
+            provider,
+            script: spokenScript,
+            referenceAudio: undefined,
+            voiceProfileId: undefined,
+            referenceText: "",
+            normalizationApproved,
+            cloneMode,
+            voiceDescription: undefined
+          }),
+          ok: !multiSpeakerValidationError && (!isBurmeseScript || normalizationApproved),
+          message:
+            multiSpeakerValidationError ||
+            (isBurmeseScript && !normalizationApproved
+              ? "Review and approve Burmese pronunciation preview before generating."
+              : "Ready")
+        }
+      : preflightProvider({
+          provider,
+          script: spokenScript,
+          referenceAudio: isDesign ? undefined : referenceAudio,
+          voiceProfileId: isDesign ? undefined : selectedProfileId || undefined,
+          referenceText,
+          normalizationApproved,
+          cloneMode,
+          voiceDescription: isDesign ? voiceDescription : undefined
+        });
 
   const capabilityDisabled = !activePreflight.ok;
   const disabledReason =
@@ -832,8 +1022,8 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     (!engineReady
       ? "Start the local Delights Vox engine before generating audio."
       : "") ||
-    referenceRequirementError ||
-    (referenceQualityReport?.status === "block"
+    effectiveVoiceError ||
+    (speakerMode === "single" && referenceQualityReport?.status === "block"
       ? "Reference audio quality is blocked. Upload a cleaner voice sample."
       : "") ||
     (!activePreflight.ok ? activePreflight.message : "");
@@ -866,6 +1056,20 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     setNormalizeText,
     loudnessTarget,
     setLoudnessTarget,
+    speakerMode,
+    setSpeakerMode,
+    speakers,
+    unlabeledMode,
+    setUnlabeledMode,
+    stereoPan,
+    setStereoPan,
+    speakerSwitchPauseMs,
+    setSpeakerSwitchPauseMs,
+    addSpeaker,
+    updateSpeaker,
+    removeSpeaker,
+    uploadSpeakerAudio,
+    switchToMultiSpeakerWithDetected,
     status,
     cancelling,
     error,
@@ -889,7 +1093,7 @@ export function VoiceWorkspaceProvider({ children }: { children: ReactNode }) {
     isBurmeseScript,
     scriptError,
     isGenerating,
-    referenceRequirementError,
+    referenceRequirementError: effectiveVoiceError,
     generateDisabled,
     capabilityDisabled,
     disabledReason,
