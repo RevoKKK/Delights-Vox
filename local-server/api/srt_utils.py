@@ -1,6 +1,7 @@
 import math
 import re
-from typing import Any, Dict, List, Optional
+from difflib import SequenceMatcher
+from typing import Any, Dict, List, Optional, Tuple
 
 from .audio_dsp import get_punctuation_pause_ms
 from .emotion_tags_and_chunker import strip_inline_emotion_tags
@@ -292,11 +293,112 @@ def _format_srt_ts(total_ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
 
 
+def _clean_subtitle_text(text: str, speaker_re: Optional[re.Pattern] = None, strip_lines: bool = False) -> str:
+    raw = (text or "").replace("\r\n", "\n")
+    lines_out: List[str] = []
+    for line in raw.split("\n"):
+        if speaker_re is not None:
+            line = speaker_re.sub("", line, count=1)
+        line = strip_inline_emotion_tags(line)
+        line = re.sub(r"[ \t]+", " ", line).strip()
+        line = re.sub(r"[ \t]+([၊။])", r"\1", line)
+        if line or not strip_lines:
+            lines_out.append(line)
+    return "\n".join([ln for ln in lines_out if ln]) if strip_lines else " ".join([ln for ln in lines_out if ln]).strip()
+
+
+def _align_chunks_to_original(
+    chunks: List[Dict[str, Any]],
+    original_script: str,
+    speaker_names: List[str],
+) -> List[str]:
+    names = sorted({n.strip() for n in speaker_names if n and n.strip()}, key=len, reverse=True)
+    speaker_re = (
+        re.compile(r"^\s*(?:" + "|".join(re.escape(n) for n in names) + r")\s*[:：]\s*", re.IGNORECASE)
+        if names
+        else None
+    )
+
+    norm_chunks = [_clean_subtitle_text(str(ch.get("text") or ""), speaker_re=speaker_re, strip_lines=False) for ch in chunks]
+    orig_clean = _clean_subtitle_text(original_script, speaker_re=speaker_re, strip_lines=True)
+    if not orig_clean:
+        return norm_chunks
+
+    non_empty_indices = [i for i, txt in enumerate(norm_chunks) if txt]
+    if not non_empty_indices:
+        return norm_chunks
+
+    parts: List[str] = []
+    spans: List[Tuple[int, int]] = []
+    cursor = 0
+    for idx in non_empty_indices:
+        txt = norm_chunks[idx]
+        if parts:
+            parts.append("\n")
+            cursor += 1
+        start_p = cursor
+        parts.append(txt)
+        cursor += len(txt)
+        spans.append((start_p, cursor))
+    norm_full = "".join(parts)
+
+    sm = SequenceMatcher(None, norm_full, orig_clean, autojunk=False)
+    if sm.ratio() < 0.25:
+        return norm_chunks
+
+    opcodes = sm.get_opcodes()
+    mapped: List[str] = []
+    prev_start = 0
+    orig_len = len(orig_clean)
+
+    for k in range(len(non_empty_indices) - 1):
+        sep_idx = spans[k][1]
+        orig_end = prev_start
+        orig_next = prev_start
+        for tag, i1, i2, j1, j2 in opcodes:
+            if i1 <= sep_idx < i2:
+                if tag == "equal":
+                    orig_end = j1 + (sep_idx - i1)
+                    orig_next = orig_end + 1
+                elif tag == "delete":
+                    orig_end = j1
+                    orig_next = j1
+                else:
+                    frac = (sep_idx - i1) / float(max(1, i2 - i1))
+                    target_j = j1 + frac * (j2 - j1)
+                    ws_pos = [j for j in range(j1, j2) if orig_clean[j].isspace()]
+                    if ws_pos:
+                        best_ws = min(
+                            ws_pos,
+                            key=lambda j: (abs(j - target_j), 0 if orig_clean[j] == "\n" else 1),
+                        )
+                        orig_end = best_ws
+                        orig_next = best_ws + 1
+                    else:
+                        edge = j1 if abs(j1 - target_j) <= abs(j2 - target_j) else j2
+                        orig_end = edge
+                        orig_next = edge
+                break
+        orig_end = max(prev_start, min(orig_len, orig_end))
+        orig_next = max(orig_end, min(orig_len, orig_next))
+        mapped.append(orig_clean[prev_start:orig_end].strip())
+        prev_start = orig_next
+
+    mapped.append(orig_clean[prev_start:orig_len].strip())
+
+    result = list(norm_chunks)
+    for pos, chunk_idx in enumerate(non_empty_indices):
+        if mapped[pos]:
+            result[chunk_idx] = mapped[pos]
+    return result
+
+
 def build_srt_from_manifest(
     manifest: Dict[str, Any],
     preset: str = "youtube",
     include_speaker: bool = False,
     speaker_filter: Optional[str] = None,
+    original_script: Optional[str] = None,
 ) -> str:
     cfg = PRESET_CONFIG.get((preset or "youtube").lower(), PRESET_CONFIG["youtube"])
     max_units = cfg["maxUnits"]
@@ -305,6 +407,18 @@ def build_srt_from_manifest(
     filter_key = re.sub(r"\s+", " ", (speaker_filter or "").strip()).lower()
     blocks: List[str] = []
     chunks = manifest.get("chunks", []) or []
+
+    display_texts: Optional[List[str]] = None
+    if original_script and original_script.strip():
+        spk_names: List[str] = []
+        for sp in manifest.get("speakers") or []:
+            if isinstance(sp, dict) and sp.get("name"):
+                spk_names.append(str(sp["name"]))
+        for ch in chunks:
+            if ch.get("speakerName"):
+                spk_names.append(str(ch["speakerName"]))
+        display_texts = _align_chunks_to_original(chunks, original_script, spk_names)
+
     cursor_ms = 0
     cue_number = 1
 
@@ -333,7 +447,8 @@ def build_srt_from_manifest(
         matches_filter = (not filter_key) or (filter_key in (spk_id, spk_name_key))
 
         if matches_filter:
-            clean_text = strip_inline_emotion_tags(str(ch.get("text") or "")).strip()
+            chosen_text = display_texts[idx] if display_texts is not None else str(ch.get("text") or "")
+            clean_text = strip_inline_emotion_tags(chosen_text).strip()
             clean_text = re.sub(r"[ \t]+([၊။])", r"\1", clean_text)
             sentences = split_sentences(clean_text)
 

@@ -94,72 +94,148 @@ def _clean_chunk_samples(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     return out
 
 
-def time_stretch_samples(samples: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
-    """Pitch-preserving WSOLA time-stretch (pure NumPy, fast & artifact-free for speech)."""
-    s = clamp_chunk_speed(speed)
-    if abs(s - 1.0) < 0.005 or len(samples) < 2048:
-        return samples
+def _ffmpeg_atempo_chain(speed: float) -> str:
+    factors: List[float] = []
+    rem = float(speed)
+    while rem > 2.0:
+        factors.append(2.0)
+        rem /= 2.0
+    while rem < 0.5:
+        factors.append(0.5)
+        rem /= 0.5
+    factors.append(rem)
+    return ",".join(f"atempo={f:.6f}" for f in factors)
 
-    win_len = max(512, int(round(sample_rate * 0.032)))
-    if win_len % 2 == 1:
-        win_len += 1
-    hop_out = win_len // 2
-    hop_in = hop_out * s
-    search_rad = max(32, int(round(sample_rate * 0.008)))
 
-    hann = np.hanning(win_len).astype(np.float32)
+def _stretch_with_ffmpeg_atempo(samples: np.ndarray, sample_rate: int, speed: float) -> Optional[np.ndarray]:
+    import os
+    import shutil
+    import subprocess
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or sample_rate <= 0:
+        return None
+    src = np.ascontiguousarray(samples, dtype=np.float32)
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "f32le",
+        "-ar",
+        str(int(sample_rate)),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-af",
+        _ffmpeg_atempo_chain(speed),
+        "-f",
+        "f32le",
+        "-ar",
+        str(int(sample_rate)),
+        "-ac",
+        "1",
+        "pipe:1",
+    ]
+    kwargs = {"input": src.tobytes(), "capture_output": True, "check": True, "timeout": 30}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(cmd, **kwargs)
+    except Exception:
+        return None
+    raw = proc.stdout or b""
+    usable = (len(raw) // 4) * 4
+    if usable <= 0:
+        return None
+    out = np.frombuffer(raw[:usable], dtype=np.float32).copy()
+    if out.size == 0 or not np.all(np.isfinite(out)):
+        return None
+    expected = len(src) / float(speed)
+    if out.size < 0.75 * expected or out.size > 1.35 * expected:
+        return None
+    pk = float(np.max(np.abs(out)))
+    if pk > 0.96:
+        out *= 0.96 / pk
+    return out
+
+
+def _time_stretch_wsola_exact(samples: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
+    """1-sample-exact FFT-accelerated WSOLA fallback with exact unit-sum crossfade (zero edge clicks)."""
+    hop_out = max(512, int(round(sample_rate * 0.020)))
+    win_len = hop_out * 2
+    hop_in = hop_out * speed
+    search_rad = max(64, int(round(sample_rate * 0.016)))
+
     in_len = len(samples)
-    est_out_len = max(win_len, int(round(in_len / s)) + win_len)
-    out = np.zeros(est_out_len, dtype=np.float32)
-    norm = np.zeros(est_out_len, dtype=np.float32)
+    if in_len <= win_len:
+        return samples.astype(np.float32, copy=True)
 
-    out[:win_len] += samples[:win_len] * hann
-    norm[:win_len] += hann
+    w_rise = (0.5 * (1.0 - np.cos(np.pi * np.arange(hop_out, dtype=np.float32) / float(hop_out)))).astype(np.float32)
+    w_fall = (1.0 - w_rise).astype(np.float32)
 
-    out_pos = hop_out
+    pieces: List[np.ndarray] = [samples[:hop_out].astype(np.float32, copy=True)]
     prev_in_pos = 0
     step_idx = 1
 
     while True:
         target_in = int(round(step_idx * hop_in))
-        if target_in + win_len >= in_len:
+        if target_in + win_len > in_len:
             break
 
         natural_start = prev_in_pos + hop_out
+        if natural_start + hop_out > in_len:
+            break
+
         lo = max(0, target_in - search_rad)
         hi = min(in_len - win_len, target_in + search_rad)
         best_in = target_in
 
-        if natural_start + hop_out <= in_len and hi > lo:
-            ref = samples[natural_start : natural_start + hop_out]
-            ref_norm = float(np.linalg.norm(ref)) + 1e-8
-            step_search = max(1, search_rad // 24)
-            best_score = -1e9
-            for cand in range(lo, hi + 1, step_search):
-                seg = samples[cand : cand + hop_out]
-                score = float(np.dot(ref, seg)) / (ref_norm * (float(np.linalg.norm(seg)) + 1e-8))
-                if score > best_score:
-                    best_score = score
-                    best_in = cand
+        ref_f32 = samples[natural_start : natural_start + hop_out]
+        if hi > lo:
+            ref = ref_f32.astype(np.float64)
+            ref_norm = float(np.linalg.norm(ref))
+            cand_region = samples[lo : hi + hop_out].astype(np.float64)
+            if ref_norm > 1e-7 and cand_region.size >= hop_out:
+                n_lags = hi - lo + 1
+                nfft = 1 << (cand_region.size + hop_out - 1).bit_length()
+                cc = np.fft.irfft(
+                    np.fft.rfft(cand_region, nfft) * np.conj(np.fft.rfft(ref, nfft)),
+                    nfft,
+                )[:n_lags]
+                cs = np.concatenate(([0.0], np.cumsum(cand_region * cand_region)))
+                win_energy = cs[hop_out : hop_out + n_lags] - cs[:n_lags]
+                denom = np.sqrt(np.maximum(win_energy, 1e-12)) * ref_norm
+                best_in = lo + int(np.argmax(cc / denom))
 
-        if out_pos + win_len > len(out):
-            pad = max(win_len * 4, out_pos + win_len - len(out))
-            out = np.concatenate([out, np.zeros(pad, dtype=np.float32)])
-            norm = np.concatenate([norm, np.zeros(pad, dtype=np.float32)])
-
-        out[out_pos : out_pos + win_len] += samples[best_in : best_in + win_len] * hann
-        norm[out_pos : out_pos + win_len] += hann
-
+        cand_f32 = samples[best_in : best_in + hop_out]
+        pieces.append(ref_f32 * w_fall + cand_f32 * w_rise)
         prev_in_pos = best_in
-        out_pos += hop_out
         step_idx += 1
 
-    final_len = min(len(out), out_pos + hop_out)
-    out = out[:final_len]
-    norm = norm[:final_len]
-    valid = norm > 1e-4
-    out[valid] /= norm[valid]
+    tail_start = prev_in_pos + hop_out
+    if tail_start < in_len:
+        tail_end = min(in_len, tail_start + hop_out)
+        pieces.append(samples[tail_start:tail_end].astype(np.float32, copy=True))
+
+    out = np.concatenate(pieces).astype(np.float32, copy=False)
+    pk = float(np.max(np.abs(out))) if out.size else 0.0
+    if pk > 0.96:
+        out *= 0.96 / pk
     return out
+
+
+def time_stretch_samples(samples: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
+    """Pitch-preserving speech time-stretch (FFmpeg atempo primary, 1-sample-exact FFT WSOLA fallback)."""
+    s = clamp_chunk_speed(speed)
+    if abs(s - 1.0) < 0.005 or len(samples) < 2048:
+        return samples
+    ff_out = _stretch_with_ffmpeg_atempo(samples, sample_rate, s)
+    if ff_out is not None:
+        return ff_out
+    return _time_stretch_wsola_exact(samples, sample_rate, s)
 
 
 def time_stretch_wav_bytes(wav_bytes: bytes, speed: float) -> bytes:

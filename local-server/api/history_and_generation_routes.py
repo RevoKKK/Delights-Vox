@@ -342,12 +342,30 @@ def _resolve_anchor_f0(baseline: List[Dict[str, Any]], reference_f0_hz: float) -
     return reference_f0_hz if reference_f0_hz > 0 else 0.0
 
 
+def _timbre_drift_distance(
+    stats: Dict[str, Any],
+    baseline: List[Dict[str, Any]],
+    reference_timbre: Optional[List[float]] = None,
+) -> float:
+    vec = stats.get("timbreVec")
+    if not isinstance(vec, list) or not vec:
+        return 0.0
+    anchor = _resolve_anchor_timbre(baseline, reference_timbre)
+    if not anchor or len(anchor) != len(vec):
+        return 0.0
+    try:
+        return float(timbre_cosine_distance(vec, anchor))
+    except Exception:
+        return 0.0
+
+
 def _consistency_score(
     stats: Dict[str, Any],
     baseline: List[Dict[str, Any]],
     is_expressive: bool,
     reference_f0_hz: float = 0.0,
     emotion: str = "neutral",
+    reference_timbre: Optional[List[float]] = None,
 ) -> float:
     cps = stats["charsPerSecond"]
     rms = stats["activeRmsDbfs"]
@@ -363,6 +381,8 @@ def _consistency_score(
         if anchor_f0 > 0 and stats["medianF0Hz"] > 0 and pitch_weight > 0
         else 0.0
     )
+    timbre_dist = _timbre_drift_distance(stats, baseline, reference_timbre)
+    timbre_penalty = timbre_dist * (10.0 if is_expressive else 16.0)
 
     if not baseline:
         pace_pen = 0.0
@@ -370,7 +390,7 @@ def _consistency_score(
         if emo not in PACE_EXEMPT_EMOTIONS:
             pace_pen = abs(math.log(max(cps, 0.1) / 11.5)) * (3.5 if is_expressive else 5.0) if stats["seconds"] > 2.5 else 0.0
             opening_bad = 100.0 if cps < FIRST_CHUNK_MIN_CPS else 0.0
-        return badcase_penalty + opening_bad + pace_pen + pitch_penalty
+        return badcase_penalty + opening_bad + pace_pen + pitch_penalty + timbre_penalty
 
     level = _median([b["activeRmsDbfs"] for b in baseline])
     level_pen = abs(rms - level) / (4.0 if is_expressive else 3.0)
@@ -379,7 +399,7 @@ def _consistency_score(
         pace = _median([b["charsPerSecond"] for b in baseline])
         pace_pen = abs(math.log(max(cps, 0.1) / max(pace, 0.1))) * (9.0 if is_expressive else 12.0)
 
-    return badcase_penalty + pace_pen + level_pen + pitch_penalty
+    return badcase_penalty + pace_pen + level_pen + pitch_penalty + timbre_penalty
 
 
 def _is_consistency_outlier(
@@ -388,6 +408,7 @@ def _is_consistency_outlier(
     is_expressive: bool,
     reference_f0_hz: float = 0.0,
     emotion: str = "neutral",
+    reference_timbre: Optional[List[float]] = None,
 ) -> bool:
     if _is_severe_badcase(stats):
         return True
@@ -402,6 +423,11 @@ def _is_consistency_outlier(
         )
         if _pitch_delta_semitones(stats["medianF0Hz"], anchor_f0) > max_st:
             return True
+
+    timbre_dist = _timbre_drift_distance(stats, baseline, reference_timbre)
+    max_timbre = 0.30 if is_expressive else 0.24
+    if timbre_dist > max_timbre:
+        return True
 
     if not baseline:
         if emo not in PACE_EXEMPT_EMOTIONS and stats["seconds"] > 2.5:
@@ -430,6 +456,7 @@ def _outlier_max_retries(
     is_expressive: bool,
     reference_f0_hz: float = 0.0,
     emotion: str = "neutral",
+    reference_timbre: Optional[List[float]] = None,
 ) -> int:
     if _is_severe_badcase(stats):
         return BADCASE_MAX_RETRIES
@@ -438,7 +465,11 @@ def _outlier_max_retries(
     if emo not in PITCH_EXEMPT_EMOTIONS and anchor_f0 > 0 and stats["medianF0Hz"] > 0:
         if _pitch_delta_semitones(stats["medianF0Hz"], anchor_f0) > SEVERE_PITCH_DRIFT_SEMITONES:
             return BADCASE_MAX_RETRIES
-    if _is_consistency_outlier(stats, baseline, is_expressive, reference_f0_hz, emotion=emotion):
+    if _timbre_drift_distance(stats, baseline, reference_timbre) > 0.36:
+        return BADCASE_MAX_RETRIES
+    if _is_consistency_outlier(
+        stats, baseline, is_expressive, reference_f0_hz, emotion=emotion, reference_timbre=reference_timbre
+    ):
         return SOFT_CONSISTENCY_MAX_RETRIES
     return 0
 
@@ -2817,11 +2848,23 @@ def api_export_srt(
     if not manifest or not manifest.get("chunks"):
         raise HTTPException(status_code=404, detail="Chunk timings not available for SRT export.")
     chosen_preset = "tiktok" if (preset or "").strip().lower() == "tiktok" else "youtube"
+    pdir = _find_project_dir(job_id)
+    original_script = ""
+    if pdir:
+        sp = pdir / "script.md"
+        if sp.exists():
+            try:
+                raw_md = sp.read_text(encoding="utf-8")
+                if "## Normalized Pronunciation Script" in raw_md:
+                    original_script = _read_project_original_script(pdir)
+            except OSError:
+                original_script = ""
     srt_text = build_srt_from_manifest(
         manifest,
         preset=chosen_preset,
         include_speaker=bool(includeSpeaker),
         speaker_filter=speaker,
+        original_script=original_script or None,
     )
     job = _get_job(job_id)
     base_name = _sanitize_project_segment((job or {}).get("title") or job_id)

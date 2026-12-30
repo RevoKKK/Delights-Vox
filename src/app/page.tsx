@@ -72,7 +72,7 @@ export default function Home() {
       description="Paste your Burmese script, select a voice, generate audio, and refine individual chunks right from Audio Preview."
 >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
-        <div className="grid gap-5">
+        <div className="grid min-w-0 gap-5">
           <ScriptInput
             title={ws.title}
             script={ws.script}
@@ -95,7 +95,7 @@ export default function Home() {
           />
         </div>
 
-        <aside className="grid content-start gap-5">
+        <aside className="grid min-w-0 content-start gap-5">
           {/* Studio Speaker Mode Toggle: Single vs Multi-Speaker Podcast */}
           <div className="studio-card-bg flex items-center justify-between gap-2 rounded-2xl border p-2">
             <div className="grid w-full grid-cols-2 gap-1.5">
