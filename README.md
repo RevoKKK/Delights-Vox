@@ -73,7 +73,8 @@
 | **OS** | Windows 10/11 (64-bit), macOS 13+ (Apple Silicon), Linux (64-bit) | Windows 10/11 (64-bit), macOS 13+, Linux (64-bit) |
 | **Python** | Python 3.10 – 3.12 *(3.13+ is not supported by VoxCPM2)* | Python 3.10 – 3.12 |
 | **GPU / Hardware** | **Windows/Linux:** NVIDIA GPU with CUDA (6–8 GB+ VRAM recommended)<br>**macOS:** Apple Silicon M1–M4 (16 GB+ unified memory recommended) | Any modern 64-bit CPU |
-| **Node.js** | v20 LTS+ *(needed once to build static `out/` from source; auto-installed on Windows via `winget` if missing)* | Same |
+| **Node.js** | **Not required** *(pre-built static `out/` is included; Node.js v20+ is only needed if editing `src/`)* | Not required |
+| **FFmpeg** | *Optional* *(recommended for studio-grade chunk speed stretching; built-in WSOLA fallback included)* | Optional |
 
 ---
 
@@ -106,37 +107,31 @@ cd Delights-Vox
 
 ---
 
-### Option B — macOS & Linux Installation
+### Option B — macOS & Linux Installation (1-Click Auto-Setup)
 
-1. **Install Python 3.10–3.12, `libsndfile`, and Node.js 20+ (to build static UI once):**
-   - **macOS (Homebrew):** `brew install python@3.12 libsndfile node`
-   - **Ubuntu/Debian:** `sudo apt update && sudo apt install -y python3.12 python3.12-venv libsndfile1 nodejs npm`
-2. **Build the Static Studio UI (`out/`):**
-   ```bash
-   npm install
-   npm run build
-   rm -rf .next
-   chmod +x Delights-Vox.command start-delights.sh scripts/voxcpm-local.sh
-   ```
-3. **Set Up the Local Python FastAPI + VoxCPM2 Environment:**
-   ```bash
-   python3.12 -m venv local-server/.voxcpm-venv
-   source local-server/.voxcpm-venv/bin/activate
-   python -m pip install --upgrade pip setuptools wheel
+No manual virtual environment, PyTorch command, or Node.js build is required — the launcher detects your hardware and runs `scripts/setup-delights.sh` automatically on first launch.
 
-   # NVIDIA CUDA Linux (pick cu128 / cu126 / cu124 matching `nvidia-smi`):
-   python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+- **macOS (Apple Silicon M1–M4 & Intel):**
+  1. Double-click **`Delights-Vox.command`** in the project folder (or run `./start-delights.sh` in Terminal).
+     > **macOS Gatekeeper Notice:** On first double-click, right-click **`Delights-Vox.command` → Open** to allow running an unsigned script.
+  2. Automatically detects Python 3.10–3.12 (or installs `python@3.12` via Homebrew / `uv` if missing), configures **Apple Silicon Metal GPU (`mps`)** or Intel CPU, creates `local-server/.voxcpm-venv`, writes `.env.local`, and opens **`http://127.0.0.1:7860`**.
 
-   # (Or on macOS Apple Silicon MPS / CPU-only Linux, run instead:)
-   # python -m pip install torch torchaudio
+- **Linux (64-bit — NVIDIA CUDA or CPU):**
+  1. *(First-time OS prerequisite if not installed)*:
+     - **Ubuntu/Debian:** `sudo apt update && sudo apt install -y python3.12 python3.12-venv libsndfile1 ffmpeg`
+  2. Run **`./start-delights.sh`** in the project folder.
+  3. Automatically detects `nvidia-smi` & installs the matching locked **CUDA PyTorch wheel** (`cu128`–`cu118`) or CPU fallback, creates `local-server/.voxcpm-venv`, writes `.env.local`, registers a desktop Applications Menu shortcut (**Delights Vox**), and opens **`http://127.0.0.1:7860`**.
+  4. Press `Ctrl+C` in the terminal to stop the server and release VRAM cleanly.
 
-   python -m pip install -r local-server/requirements.txt
-   deactivate
-   ```
-4. **Launch Delights Vox:**
-   - **macOS:** Double-click **`Delights-Vox.command`** (or run `./start-delights.sh`).
-   - **Linux:** Run **`./start-delights.sh`**.
-   - Opens **`http://127.0.0.1:7860`** automatically. Press `Ctrl+C` in the terminal to stop the server cleanly.
+#### macOS & Linux Launcher CLI Flags
+
+| Command | Action |
+| :--- | :--- |
+| `./start-delights.sh` | Normal launch (auto-runs first-time setup if `.voxcpm-venv` is missing) |
+| `./start-delights.sh --setup` | Re-run automatic hardware detection & environment setup |
+| `./start-delights.sh --cpu` | Force CPU-only PyTorch setup |
+| `./start-delights.sh --recreate-venv` | Delete and cleanly rebuild `local-server/.voxcpm-venv` |
+| `./start-delights.sh --rebuild-ui` | Rebuild the static Studio UI (`out/`) from `src/` (requires Node.js 20+) |
 
 ---
 
@@ -184,7 +179,7 @@ Create or edit `.env.local` in the project root to tune generation behavior with
 VOXCPM_HOST=127.0.0.1
 VOXCPM_PORT=7860
 
-# Local inference device: cuda | mps | cpu (default: cuda with automatic fallback)
+# Local inference device: auto | cuda | mps | cpu (default: auto — CUDA -> Apple Silicon MPS -> CPU)
 VOXCPM_DEVICE=cuda
 
 # Model path or repo ID (default: openbmb/VoxCPM2)
