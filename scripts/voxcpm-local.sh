@@ -45,7 +45,14 @@ if [ ! -d "$VENV_DIR" ]; then
   "$PY_BIN" -m venv "$VENV_DIR"
 fi
 # shellcheck disable=SC1091
-source "$VENV_DIR/Scripts/activate"
+if [ -f "$VENV_DIR/bin/activate" ]; then
+  source "$VENV_DIR/bin/activate"
+elif [ -f "$VENV_DIR/Scripts/activate" ]; then
+  source "$VENV_DIR/Scripts/activate"
+else
+  echo "[delights-local] ERROR: virtualenv activate script not found in $VENV_DIR" >&2
+  exit 1
+fi
 REQ_HASH="$(python -c 'import hashlib;print(hashlib.sha256(open("requirements.txt","rb").read()).hexdigest())')"
 REQ_STAMP="$VENV_DIR/.delights-requirements"
 if [ ! -f "$REQ_STAMP" ] || [ "$(cat "$REQ_STAMP")" != "$REQ_HASH" ]; then

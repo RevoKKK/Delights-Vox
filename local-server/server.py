@@ -158,7 +158,7 @@ def _get_engine_state():
 
 APP_TAG = "[delights-local]"
 MODEL = os.environ.get("VOXCPM_MODEL_DIR", "openbmb/VoxCPM2")
-DEVICE = os.environ.get("VOXCPM_DEVICE", "cuda").strip().lower()
+DEVICE = os.environ.get("VOXCPM_DEVICE", "auto").strip().lower()
 if DEVICE not in {"auto", "cpu", "mps", "cuda"}:
     raise ValueError("VOXCPM_DEVICE must be auto, cpu, mps, or cuda.")
 
@@ -202,12 +202,37 @@ def _cleanup_old_outputs(max_age_seconds: int = 900):
         pass
 
 
+def _has_mps_available() -> bool:
+    return bool(
+        torch is not None
+        and hasattr(torch, "backends")
+        and hasattr(torch.backends, "mps")
+        and torch.backends.mps.is_available()
+    )
+
+
 def _resolve_runtime_device() -> Optional[str]:
     req = DEVICE
-    if req == "cuda" and torch is not None and not torch.cuda.is_available():
-        print(f"{APP_TAG} CUDA requested but no CUDA GPU is available; falling back to CPU.", flush=True)
+    if torch is None:
+        return None if req == "auto" else req
+    has_cuda = bool(torch.cuda.is_available())
+    has_mps = _has_mps_available()
+
+    if req == "auto":
+        if has_cuda:
+            return "cuda"
+        if has_mps:
+            return "mps"
         return "cpu"
-    return None if req == "auto" else req
+    if req == "cuda" and not has_cuda:
+        fallback = "mps" if has_mps else "cpu"
+        print(f"{APP_TAG} CUDA requested but no CUDA GPU is available; falling back to {fallback.upper()}.", flush=True)
+        return fallback
+    if req == "mps" and not has_mps:
+        fallback = "cuda" if has_cuda else "cpu"
+        print(f"{APP_TAG} MPS requested but Apple Silicon MPS is unavailable; falling back to {fallback.upper()}.", flush=True)
+        return fallback
+    return req
 
 
 def _preload_and_warmup_background():
