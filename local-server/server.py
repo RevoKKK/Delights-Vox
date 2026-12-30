@@ -45,6 +45,98 @@ _ENGINE_STATE = {
 }
 
 
+def _install_torchaudio_soundfile_shim():
+    """Bypass torchaudio>=2.9 torchcodec/FFmpeg DLL dependency on Windows via soundfile."""
+    try:
+        import soundfile as sf
+        import torchaudio
+    except Exception:
+        return
+    if getattr(torchaudio, "_delights_sf_shim", False):
+        return
+
+    _orig_load = torchaudio.load
+    _orig_save = torchaudio.save
+
+    def _sf_load(
+        uri,
+        frame_offset: int = 0,
+        num_frames: int = -1,
+        normalize: bool = True,
+        channels_first: bool = True,
+        format=None,
+        buffer_size: int = 4096,
+        backend=None,
+    ):
+        try:
+            src = os.fspath(uri) if isinstance(uri, os.PathLike) else uri
+            dtype = "float32" if normalize else "int16"
+            data, sr = sf.read(
+                src,
+                start=int(frame_offset or 0),
+                frames=int(num_frames) if num_frames is not None else -1,
+                dtype=dtype,
+                always_2d=True,
+            )
+            arr = data.T.copy() if channels_first else data.copy()
+            return torch.from_numpy(arr), int(sr)
+        except Exception:
+            return _orig_load(
+                uri,
+                frame_offset=frame_offset,
+                num_frames=num_frames,
+                normalize=normalize,
+                channels_first=channels_first,
+                format=format,
+                buffer_size=buffer_size,
+                backend=backend,
+            )
+
+    def _sf_save(
+        uri,
+        src,
+        sample_rate: int,
+        channels_first: bool = True,
+        format=None,
+        encoding=None,
+        bits_per_sample=None,
+        buffer_size: int = 4096,
+        backend=None,
+        compression=None,
+    ):
+        try:
+            dst = os.fspath(uri) if isinstance(uri, os.PathLike) else uri
+            arr = src.detach().cpu().numpy()
+            if arr.ndim == 2 and channels_first:
+                arr = arr.T
+            subtype = None
+            if bits_per_sample == 24:
+                subtype = "PCM_24"
+            elif bits_per_sample == 32:
+                subtype = "FLOAT"
+            elif bits_per_sample == 16:
+                subtype = "PCM_16"
+            sf.write(dst, arr, int(sample_rate), subtype=subtype)
+            return
+        except Exception:
+            return _orig_save(
+                uri,
+                src,
+                sample_rate,
+                channels_first=channels_first,
+                format=format,
+                encoding=encoding,
+                bits_per_sample=bits_per_sample,
+                buffer_size=buffer_size,
+                backend=backend,
+                compression=compression,
+            )
+
+    torchaudio.load = _sf_load
+    torchaudio.save = _sf_save
+    torchaudio._delights_sf_shim = True
+
+
 def _ensure_ml_imports():
     global torch, VoxCPM
     if torch is not None and VoxCPM is not None:
@@ -55,6 +147,7 @@ def _ensure_ml_imports():
             _ENGINE_STATE["message"] = "Loading PyTorch & CUDA..."
             import torch as _torch
             torch = _torch
+            _install_torchaudio_soundfile_shim()
         if VoxCPM is None:
             from voxcpm import VoxCPM as _VoxCPM
             VoxCPM = _VoxCPM
