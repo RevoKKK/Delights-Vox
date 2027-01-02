@@ -1,109 +1,28 @@
 "use client";
 
-import { BookPlus, Check, Gauge, History, ListMusic, Merge, Pause, Play, RefreshCw, Scissors, Search, Sparkles, Square, Timer, Users, X } from "lucide-react";
+import { BookPlus, Check, Gauge, Merge, Pause, Play, RefreshCw, Scissors, Sparkles, Timer, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  EMOTION_PRESETS,
-  normalizeVoiceEmotion,
-  VOCALIZATION_PRESETS
-} from "@/lib/script/emotion-tags";
+import { normalizeVoiceEmotion, VOCALIZATION_PRESETS } from "@/lib/script/emotion-tags";
 import { getSpeakerColorStyle } from "@/lib/script/dialogue-utils";
 import type { SpeakerConfig, VoiceEmotion, VoiceVocalization } from "@/lib/types";
-
-interface ChunkTakeItem {
-  id: number;
-  file: string;
-  text: string;
-  emotion: VoiceEmotion;
-  speakerId?: string;
-  speakerName?: string;
-  vocalizations?: VoiceVocalization[];
-  trailingVocalizations?: VoiceVocalization[];
-  seed: number;
-  seconds: number;
-  charsPerSecond: number;
-  medianF0Hz: number;
-  activeRmsDbfs: number;
-  clippedRatio?: number;
-  qaWarning?: string;
-  createdAt: string;
-}
-
-interface ChunkItem {
-  index: number;
-  text: string;
-  file: string;
-  emotion?: VoiceEmotion;
-  speakerId?: string;
-  speakerName?: string;
-  vocalizations?: VoiceVocalization[];
-  trailingVocalizations?: VoiceVocalization[];
-  pauseAfterMs?: number;
-  speed?: number;
-  seed: number;
-  takes: number;
-  activeTakeId?: number;
-  takeHistory?: ChunkTakeItem[];
-  seconds: number;
-  charsPerSecond: number;
-  medianF0Hz: number;
-  activeRmsDbfs: number;
-  clippedRatio?: number;
-  qaWarning?: string;
-}
-
-interface ChunkEditorModalProps {
-  job: { id: string; title: string };
-  onClose: () => void;
-  onMasterAudioUpdated: (jobId: string, version: number) => void;
-  onLexiconSaved?: () => void;
-}
-
-const emotionOptions = EMOTION_PRESETS.filter((item) => item.category === "emotion");
-const deliveryOptions = EMOTION_PRESETS.filter((item) => item.category === "delivery");
-const MAX_CUES_PER_CHUNK = 3;
-const MIN_CHUNK_SPEED = 0.8;
-const MAX_CHUNK_SPEED = 1.25;
-const INLINE_PAUSE_PRESETS = [
-  { label: "+0.3s", tag: "[pause 0.3s]" },
-  { label: "+0.5s", tag: "[pause 0.5s]" },
-  { label: "+0.8s", tag: "[pause 0.8s]" },
-  { label: "+1.2s", tag: "[pause 1.2s]" },
-  { label: "+1.8s", tag: "[pause 1.8s]" }
-];
-const INLINE_PAUSE_COUNT_REGEX = /\[pause(?:\s+\d+(?:\.\d+)?\s*(?:ms|s)?)?\]/gi;
-const CHUNK_PAUSE_OPTIONS = [
-  { value: "", label: "Auto" },
-  { value: "-250", label: "Overlap -0.25s" },
-  { value: "-150", label: "Overlap -0.15s" },
-  { value: "300", label: "0.3s" },
-  { value: "500", label: "0.5s" },
-  { value: "800", label: "0.8s" },
-  { value: "1200", label: "1.2s" },
-  { value: "1800", label: "1.8s" },
-  { value: "2500", label: "2.5s" }
-];
-
-function normalizeSpeedValue(speed: number | undefined) {
-  if (typeof speed !== "number" || !Number.isFinite(speed)) return 1;
-  return Math.round(Math.min(MAX_CHUNK_SPEED, Math.max(MIN_CHUNK_SPEED, speed)) * 100) / 100;
-}
-
-function medianValue(values: number[]) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function isExpressiveChunk(chunk: ChunkItem) {
-  const emotion = normalizeVoiceEmotion(chunk.emotion);
-  return (
-    emotion !== "neutral" ||
-    Boolean(chunk.vocalizations?.length) ||
-    Boolean(chunk.trailingVocalizations?.length)
-  );
-}
+import {
+  CHUNK_PAUSE_OPTIONS,
+  type ChunkEditorModalProps,
+  type ChunkItem,
+  deliveryOptions,
+  emotionOptions,
+  INLINE_PAUSE_COUNT_REGEX,
+  INLINE_PAUSE_PRESETS,
+  isExpressiveChunk,
+  MAX_CHUNK_SPEED,
+  MAX_CUES_PER_CHUNK,
+  medianValue,
+  MIN_CHUNK_SPEED,
+  normalizeSpeedValue
+} from "./chunk-editor-types";
+import { ChunkEditorToolbar } from "./ChunkEditorToolbar";
+import { ChunkQuickLexiconPopover } from "./ChunkQuickLexiconPopover";
+import { ChunkTakeHistoryStrip } from "./ChunkTakeHistoryStrip";
 
 export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexiconSaved }: ChunkEditorModalProps) {
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
@@ -926,136 +845,27 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
         )}
 
         {!chunksLoading && chunks.length > 0 && (
-          <div className="mb-3 grid gap-2 rounded-xl border border-studio-border/60 bg-studio-bg/35 p-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: "all", label: `All (${chunks.length})` },
-                    { id: "flagged", label: `Flagged (${flaggedCount})` },
-                    { id: "edited", label: `Edited (${editedCount})` },
-                    { id: "expressive", label: `Expressive (${expressiveCount})` }
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFilterMode(tab.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                      filterMode === tab.id
-                        ? tab.id === "flagged" && flaggedCount > 0
-                          ? "border-amber-500/50 bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                          : "border-studio-accent/50 bg-studio-accent/15 text-studio-accent"
-                        : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAutoPlayNext((prev) => !prev)}
-                  title="Automatically play the next segment when current segment finishes (Shortcuts: Space = Play/Stop, ↑/↓ = Navigate)"
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                    autoPlayNext
-                      ? "border-studio-accent/50 bg-studio-accent/15 text-studio-accent"
-                      : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
-                  }`}
-                >
-                  <ListMusic size={12} />
-                  Auto-Play Next {autoPlayNext ? "ON" : "OFF"}
-                </button>
-
-                {batchProgress ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      batchCancelRef.current = true;
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-500/25 dark:text-red-300"
-                  >
-                    <Square size={11} fill="currentColor" />
-                    Stop ({batchProgress.current}/{batchProgress.total})
-                  </button>
-                ) : (
-                  flaggedCount > 0 && (
-                    <button
-                      type="button"
-                      disabled={modalBusy}
-                      onClick={() => void regenerateAllFlagged()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-500/25 disabled:opacity-45 dark:text-amber-300"
-                    >
-                      <RefreshCw size={11} />
-                      Regenerate Flagged ({flaggedCount})
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-
-            {projectSpeakers.length >= 2 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-studio-muted">
-                  <Users size={11} />
-                  Speaker:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSpeakerFilter("all")}
-                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-                    speakerFilter === "all"
-                      ? "border-studio-accent/50 bg-studio-accent/15 text-studio-accent"
-                      : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
-                  }`}
-                >
-                  All
-                </button>
-                {projectSpeakers.map((sp, idx) => {
-                  const color = getSpeakerColorStyle(sp.color, idx);
-                  const count = chunks.filter((c) => c.speakerId === sp.id).length;
-                  return (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      onClick={() => setSpeakerFilter(sp.id)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-                        speakerFilter === sp.id
-                          ? color.badge
-                          : "studio-soft-chip-bg text-studio-muted hover:text-studio-text"
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
-                      {sp.name} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="relative">
-              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-studio-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search segment text or #number... (Space = Play/Stop, ↑/↓ = Prev/Next)"
-                className="studio-control-bg w-full rounded-lg border py-1.5 pl-8 pr-7 text-xs text-studio-text outline-none focus:border-studio-accent"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-studio-muted hover:text-studio-text"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
+          <ChunkEditorToolbar
+            chunks={chunks}
+            flaggedCount={flaggedCount}
+            editedCount={editedCount}
+            expressiveCount={expressiveCount}
+            filterMode={filterMode}
+            onFilterModeChange={setFilterMode}
+            autoPlayNext={autoPlayNext}
+            onToggleAutoPlayNext={() => setAutoPlayNext((prev) => !prev)}
+            batchProgress={batchProgress}
+            onCancelBatch={() => {
+              batchCancelRef.current = true;
+            }}
+            modalBusy={modalBusy}
+            onRegenerateAllFlagged={() => void regenerateAllFlagged()}
+            projectSpeakers={projectSpeakers}
+            speakerFilter={speakerFilter}
+            onSpeakerFilterChange={setSpeakerFilter}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+          />
         )}
         <div className="grid flex-1 gap-3 overflow-y-auto pr-1">
           {chunksLoading && <p className="py-6 text-center text-sm text-studio-muted">Loading segments...</p>}
@@ -1490,52 +1300,15 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
                 )}
 
                 {openLexiconIndex === chunk.index && (
-                  <div className="studio-control-bg mb-2.5 rounded-xl border p-2.5">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-studio-muted">
-                      <span>Quick Save to Burmese Lexicon (highlight a word below before clicking + Lexicon to auto-fill)</span>
-                      <button
-                        type="button"
-                        onClick={() => setOpenLexiconIndex(null)}
-                        className="text-studio-muted hover:text-studio-text"
-                        aria-label="Close quick lexicon"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={lexSource}
-                        onChange={(event) => setLexSource(event.target.value)}
-                        placeholder="Original word (e.g. AI)"
-                        className="studio-soft-chip-bg min-w-36 flex-1 rounded-lg border px-2.5 py-1 text-xs text-studio-text outline-none focus:border-studio-accent"
-                      />
-                      <span className="text-xs font-semibold text-studio-muted">→</span>
-                      <input
-                        type="text"
-                        value={lexSpoken}
-                        onChange={(event) => setLexSpoken(event.target.value)}
-                        placeholder="Spoken pronunciation (e.g. အေအိုင်)"
-                        className="studio-soft-chip-bg min-w-44 flex-1 rounded-lg border px-2.5 py-1 text-xs text-studio-text outline-none focus:border-studio-accent"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingLexicon}
-                        onClick={() => void saveQuickLexicon(chunk.index, false)}
-                        className="studio-soft-chip-bg rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-studio-text transition hover:border-studio-accent/60 disabled:opacity-45"
-                      >
-                        {savingLexicon ? "Saving..." : "Save"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingLexicon}
-                        onClick={() => void saveQuickLexicon(chunk.index, true)}
-                        className="rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accentContrast transition hover:bg-studio-accentHover disabled:opacity-45"
-                      >
-                        Save &amp; Replace
-                      </button>
-                    </div>
-                  </div>
+                  <ChunkQuickLexiconPopover
+                    source={lexSource}
+                    spoken={lexSpoken}
+                    saving={savingLexicon}
+                    onSourceChange={setLexSource}
+                    onSpokenChange={setLexSpoken}
+                    onSave={(applyToChunk) => void saveQuickLexicon(chunk.index, applyToChunk)}
+                    onClose={() => setOpenLexiconIndex(null)}
+                  />
                 )}
 
                 <textarea
@@ -1554,91 +1327,19 @@ export function ChunkEditorModal({ job, onClose, onMasterAudioUpdated, onLexicon
                 />
 
                 {/* Multi-Take A/B History Strip */}
-                {takeHistory.length > 1 && (
-                  <div className="studio-control-bg mt-2.5 rounded-xl border p-2.5">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-studio-muted">
-                      <History size={12} />
-                      <span>Saved Takes ({takeHistory.length}/5) — Listen A/B &amp; switch anytime</span>
-                    </div>
-                    <div className="grid gap-1.5">
-                      {takeHistory.map((take) => {
-                        const isActiveTake = take.id === activeTakeId;
-                        const takePlayKey = `${chunk.index}:take:${take.id}`;
-                        const isPlayingTake = playingKey === takePlayKey;
-                        const isSwitchingTake = switchingKey === takePlayKey;
-
-                        return (
-                          <div
-                            key={take.id}
-                            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
-                              isActiveTake ? "border-studio-accent/40 bg-studio-accent/10" : "studio-soft-chip-bg"
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold text-studio-text">Take #{take.id}</span>
-                              <span className="rounded-full border border-studio-border px-2 py-0.5 text-[11px] font-medium text-studio-muted">
-                                {normalizeVoiceEmotion(take.emotion)}
-                              </span>
-                              {take.vocalizations && take.vocalizations.length > 0 && (
-                                <span className="text-[11px] text-studio-accent">
-                                  {take.vocalizations.map((v) => `[${v}]`).join(" ")}
-                                </span>
-                              )}
-                              <span className="text-[11px] tabular-nums text-studio-muted">
-                                {take.seconds.toFixed(1)}s
-                              </span>
-                              {take.medianF0Hz > 0 && (
-                                <span className="text-[11px] tabular-nums text-studio-muted">
-                                  {take.medianF0Hz.toFixed(0)} Hz
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void togglePlayAudio(chunk.index, take.id)}
-                                className="studio-control-bg inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold text-studio-text hover:border-studio-accent/60"
-                              >
-                                {isPlayingTake ? <Pause size={11} /> : <Play size={11} />}
-                                {isPlayingTake ? "Stop" : "Play"}
-                              </button>
-                              {isActiveTake ? (
-                                <span className="inline-flex items-center gap-1 rounded-lg bg-studio-accent/15 px-2 py-1 text-[11px] font-semibold text-studio-accent">
-                                  <Check size={11} /> Active
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={modalBusy}
-                                  onClick={() => {
-                                    if (hasUnsavedDraft && confirmDiscardKey !== takePlayKey) {
-                                      setConfirmDiscardKey(takePlayKey);
-                                      return;
-                                    }
-                                    setConfirmDiscardKey(null);
-                                    void switchTake(chunk.index, take.id);
-                                  }}
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-45 ${
-                                    confirmDiscardKey === takePlayKey
-                                      ? "border-amber-500/60 bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                                      : "border-studio-accent/40 bg-studio-accent/10 text-studio-accent hover:bg-studio-accent hover:text-studio-accentContrast"
-                                  }`}
-                                >
-                                  {isSwitchingTake
-                                    ? "Switching..."
-                                    : confirmDiscardKey === takePlayKey
-                                      ? "Discard Edit & Use?"
-                                      : "Use Take"}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                <ChunkTakeHistoryStrip
+                  chunkIndex={chunk.index}
+                  takeHistory={takeHistory}
+                  activeTakeId={activeTakeId}
+                  playingKey={playingKey}
+                  switchingKey={switchingKey}
+                  confirmDiscardKey={confirmDiscardKey}
+                  hasUnsavedDraft={hasUnsavedDraft}
+                  modalBusy={modalBusy}
+                  onTogglePlayTake={(idx, takeId) => void togglePlayAudio(idx, takeId)}
+                  onRequestConfirmDiscard={setConfirmDiscardKey}
+                  onSwitchTake={(idx, takeId) => void switchTake(idx, takeId)}
+                />
               </div>
             );
           })}
