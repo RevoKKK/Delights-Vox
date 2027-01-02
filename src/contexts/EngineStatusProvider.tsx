@@ -69,7 +69,7 @@ interface EngineStatusContextValue {
 export const DEFAULT_LOCAL_URL = "http://127.0.0.1:7860";
 
 export function isLocalEndpointUrl(url?: string) {
-  return Boolean(url && /localhost|127\.0\.0\.1|0\.0\.0\.0|[::1]/.test(url));
+  return Boolean(url && /localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]/.test(url));
 }
 
 const EngineStatusContext = createContext<EngineStatusContextValue | null>(null);

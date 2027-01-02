@@ -1,4 +1,7 @@
+import logging
 from urllib.parse import urlparse
+
+logger = logging.getLogger("delights_vox.api")
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -96,8 +99,8 @@ def mount_delights_vox_api(app: FastAPI) -> None:
     app.include_router(history_gen_router)
     try:
         recover_stuck_generating_jobs()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to recover stuck generating jobs on startup: %s", exc)
 
     if STATIC_OUT_DIR.exists():
         app.mount("/", StaticFiles(directory=str(STATIC_OUT_DIR), html=True), name="static_ui")

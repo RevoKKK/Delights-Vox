@@ -1,5 +1,8 @@
 import json
+import logging
 import os
+
+logger = logging.getLogger("delights_vox.core")
 import re
 import shutil
 import subprocess
@@ -63,8 +66,8 @@ def _current_engine_state() -> Dict[str, Any]:
     if _ENGINE_STATE_FN is not None:
         try:
             return _ENGINE_STATE_FN()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to read engine state callback: %s", exc)
     return {"stage": "ready", "ready": True, "message": "Local GPU FastAPI engine is ready.", "error": ""}
 
 
@@ -304,8 +307,8 @@ def list_scripts():
                     "content": body,
                 }
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to read saved script %s: %s", fp.name, exc)
     return {"scripts": scripts}
 
 
@@ -322,8 +325,8 @@ def get_local_storage():
             if job_md.exists():
                 try:
                     meta, _ = _parse_frontmatter(job_md.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to parse project metadata %s: %s", job_md, exc)
             stats = _compute_dir_stats(entry)
             projects.append(
                 {
@@ -396,8 +399,8 @@ def clear_checkpoints():
             else:
                 entry.unlink(missing_ok=True)
             removed += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to remove checkpoint entry %s: %s", entry, exc)
     return {"ok": True, "removed": removed}
 
 

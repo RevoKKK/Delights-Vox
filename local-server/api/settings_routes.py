@@ -1,5 +1,8 @@
 import json
+import logging
 import os
+
+logger = logging.getLogger("delights_vox.settings")
 import re
 import urllib.error
 import urllib.request
@@ -160,8 +163,8 @@ def read_burmese_lexicon() -> Dict[str, Any]:
             data = json.loads(LEXICON_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("entries"), list):
                 return {"revision": str(data.get("revision", "rev_1")), "entries": data["entries"]}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to load Burmese lexicon %s: %s", LEXICON_FILE, exc)
     return {"revision": "builtin", "entries": []}
 
 

@@ -1,5 +1,8 @@
 import base64
 import io
+import logging
+
+logger = logging.getLogger("delights_vox.profiles")
 import json
 import os
 import re
@@ -83,8 +86,8 @@ def _list_profiles_internal() -> List[Dict[str, Any]]:
         try:
             data = json.loads(fp.read_text(encoding="utf-8"))
             profiles.append(_public_profile(data))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to load voice profile %s: %s", fp.name, exc)
     profiles.sort(key=lambda p: p.get("createdAt", ""), reverse=True)
     return profiles
 
